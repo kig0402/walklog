@@ -407,22 +407,35 @@
         };
       });
 
-      const localSessions = store.sessions.filter((s) => s.source !== 'health_connect');
-      const hcSessions = (data.sessions || []).map((s) => ({
-        id: s.id,
-        date: s.date,
-        startTime: s.startTime,
-        endTime: s.endTime,
-        title: s.title || '걷기 운동',
-        steps: s.steps || 0,
-        distanceKm: Number((s.distanceKm || 0).toFixed(2)),
-        durationMin: s.durationMin || 0,
-        source: 'health_connect',
-        route: s.route || [],
-        consentRequired: !!s.consentRequired
-      }));
+      // Merge sessions by ID so historical records (>90 days) and previously approved GPS routes are NEVER deleted!
+      const sessionById = new Map();
+      store.sessions.forEach((s) => {
+        if (s && s.id) sessionById.set(s.id, s);
+      });
 
-      store.sessions = [...localSessions, ...hcSessions].sort((a, b) =>
+      (data.sessions || []).forEach((s) => {
+        const prev = sessionById.get(s.id);
+        const incomingRoute = Array.isArray(s.route) && s.route.length > 1 ? s.route : [];
+        const keptRoute = incomingRoute.length > 1
+          ? incomingRoute
+          : (prev && Array.isArray(prev.route) && prev.route.length > 1 ? prev.route : []);
+
+        sessionById.set(s.id, {
+          id: s.id,
+          date: s.date,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          title: s.title || prev?.title || '걷기 운동',
+          steps: s.steps || prev?.steps || 0,
+          distanceKm: Number((s.distanceKm || prev?.distanceKm || 0).toFixed(2)),
+          durationMin: s.durationMin || prev?.durationMin || 0,
+          source: 'health_connect',
+          route: keptRoute,
+          consentRequired: keptRoute.length > 1 ? false : !!s.consentRequired
+        });
+      });
+
+      store.sessions = Array.from(sessionById.values()).sort((a, b) =>
         (b.startTime || b.date).localeCompare(a.startTime || a.date)
       );
 
