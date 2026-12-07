@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.4" />
+  <link rel="stylesheet" href="styles.css?v=2.0.5" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -226,8 +226,7 @@
               <button id="btnCalModeAgenda" class="cal-mode-btn" data-cal-mode="agenda" title="날짜 목록(아젠다)">목록</button>
             </div>
           </div>
-          <div class="cal-controls">
-            <button id="btnCalToday" class="cal-today-btn">오늘</button>
+          <div id="calMonthNav" class="cal-controls">
             <button id="btnCalPrev" class="cal-nav-btn" aria-label="이전 달">‹</button>
             <button id="btnCalNext" class="cal-nav-btn" aria-label="다음 달">›</button>
           </div>
@@ -498,6 +497,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="app.js?v=2.0.6"></script>
+  <script src="app.js?v=2.0.7"></script>
 </body>
 </html>
