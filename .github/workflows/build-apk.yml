@@ -1,0 +1,37 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+      - name: Prepare APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk walklog.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: WalkLog Android APK
+          body: "산책로그(WalkLog) 최신 안드로이드 APK (갤럭시 S25 · 삼성 건강 헬스 커넥트 연동)"
+          files: walklog.apk
+          overwrite: true
