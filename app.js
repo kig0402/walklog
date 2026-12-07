@@ -2028,6 +2028,14 @@
       showToast('백업 데이터를 복원했습니다.');
     }
 
+    window.onBackupExportResult = function (ok, msg) {
+      if (ok) {
+        showToast(`다운로드 폴더에 ${msg} 저장 완료!`);
+      } else {
+        showToast(msg || '백업 파일 저장에 실패했습니다.');
+      }
+    };
+
     document.getElementById('btnExportJson').addEventListener('click', () => {
       const jsonText = buildBackupPayload();
       const dayCount = Object.keys(store.days || {}).length;

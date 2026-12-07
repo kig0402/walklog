@@ -3,6 +3,7 @@ package com.walklog.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +18,8 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -74,6 +77,8 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var hcHasPermissions: Boolean = false
     private var pendingRouteSessionId: String? = null
     private var pendingStartTracking: Boolean = false
+    private var pendingBackupContent: String? = null
+    private var pendingBackupFilename: String = "walklog-backup.json"
 
     private val requiredHealthPermissions = setOf(
         HealthPermission.getReadPermission(StepsRecord::class),
@@ -141,6 +146,69 @@ class MainActivity : AppCompatActivity() {
             }
         }
         callback.onReceiveValue(results)
+    }
+
+    private val createBackupDocLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val content = pendingBackupContent
+        val filename = pendingBackupFilename
+        pendingBackupContent = null
+        if (uri == null || content == null) {
+            evalJs("window.onBackupExportResult && window.onBackupExportResult(false, ${JSONObject.quote("저장이 취소되었습니다.")});")
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+                evalJs("window.onBackupExportResult && window.onBackupExportResult(true, ${JSONObject.quote(filename)});")
+            } catch (e: Exception) {
+                val msg = e.message ?: "파일 저장 실패"
+                evalJs("window.onBackupExportResult && window.onBackupExportResult(false, ${JSONObject.quote(msg)});")
+            }
+        }
+    }
+
+    private fun saveBackupToDownloads(filename: String, content: String) {
+        val safeName = filename.ifBlank { "walklog-backup.json" }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("다운로드 파일 생성 실패")
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("파일 쓰기 스트림 열기 실패")
+                    val done = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    contentResolver.update(uri, done, null, null)
+                    evalJs("window.onBackupExportResult && window.onBackupExportResult(true, ${JSONObject.quote(safeName)});")
+                } catch (_: Exception) {
+                    withContext(Dispatchers.Main) {
+                        pendingBackupFilename = safeName
+                        pendingBackupContent = content
+                        createBackupDocLauncher.launch(safeName)
+                    }
+                }
+            }
+        } else {
+            runOnUiThread {
+                pendingBackupFilename = safeName
+                pendingBackupContent = content
+                createBackupDocLauncher.launch(safeName)
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -599,6 +667,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setSystemBarTheme(dark: Boolean) {
             runOnUiThread { setSystemBarColors(dark) }
+        }
+
+        @JavascriptInterface
+        fun exportBackupJson(filename: String, content: String) {
+            saveBackupToDownloads(filename, content)
         }
 
         @JavascriptInterface
