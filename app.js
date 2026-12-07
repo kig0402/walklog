@@ -150,18 +150,21 @@
   }
 
   function getBadgeInfo(steps, isFuture = false) {
-    if (isFuture) return { type: 'none', label: '예정', cls: 'badge-none', color: 'var(--blue)' };
+    if (isFuture) return { type: 'none', label: '예정', cls: 'badge-none', color: '#94a3b8' };
     const s = Number(steps || 0);
-    if (s >= settings.circleSteps) {
-      return { type: 'circle', label: '1만보 완료', cls: 'badge-circle', color: 'var(--circle)' };
+    const circleThr = Number(settings.circleSteps || 10000);
+    const triThr = Number(settings.triangleSteps || 5000);
+    const xThr = Number(settings.xSteps ?? 2000);
+    if (s >= circleThr) {
+      return { type: 'circle', label: '1만보 완료', cls: 'badge-circle', color: '#18a957' };
     }
-    if (s >= settings.triangleSteps) {
-      return { type: 'triangle', label: '5천보 이상', cls: 'badge-triangle', color: 'var(--triangle)' };
+    if (s >= triThr) {
+      return { type: 'triangle', label: '5천보 이상', cls: 'badge-triangle', color: '#f59e0b' };
     }
-    if (s > settings.xSteps) {
-      return { type: 'mid', label: '2천~5천보', cls: 'badge-mid', color: 'var(--blue)' };
+    if (s > xThr) {
+      return { type: 'mid', label: '2천~5천보', cls: 'badge-mid', color: '#94a3b8' };
     }
-    return { type: 'x', label: '2천보 이하', cls: 'badge-x', color: 'var(--x)' };
+    return { type: 'x', label: '2천보 이하', cls: 'badge-x', color: '#e5484d' };
   }
 
   function initStaticBadgeIcons() {
@@ -891,7 +894,8 @@
     series.forEach((s, idx) => {
       const cx = padL + idx * stepX + stepX / 2;
       const x = cx - barW / 2;
-      const barH = Math.max(2, (s.value / maxVal) * plotH);
+      const rawH = (s.value / maxVal) * plotH;
+      const barH = s.value > 0 ? Math.max(6, rawH) : 2;
       const y = padT + plotH - barH;
       svg += `<rect class="chart-bar" data-idx="${idx}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${s.color}" style="cursor:pointer" />`;
       if (n <= 8 || idx % 2 === 0 || idx === n - 1) {
