@@ -64,12 +64,18 @@
     }
   }
 
-  function saveStore() {
+  function saveStore(skipCloud = false) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    if (!skipCloud && typeof scheduleFirebaseSync === 'function') {
+      scheduleFirebaseSync();
+    }
   }
 
-  function saveSettings() {
+  function saveSettings(skipCloud = false) {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    if (!skipCloud && typeof scheduleFirebaseSync === 'function') {
+      scheduleFirebaseSync();
+    }
   }
 
   function toDateKey(d) {
@@ -2133,6 +2139,618 @@
         location.reload(true);
       }
     });
+
+    // Firebase Cloud Auto-Sync Modal & Controls
+    const openFbModal = () => {
+      document.getElementById('settingsModal').classList.add('hidden');
+      const errEl = document.getElementById('fbAuthError');
+      if (errEl) errEl.textContent = '';
+      updateFirebaseUI();
+      document.getElementById('fbAccountModal').classList.remove('hidden');
+    };
+    const btnFbHeader = document.getElementById('btnFirebaseAccount');
+    if (btnFbHeader) btnFbHeader.addEventListener('click', openFbModal);
+    const btnOpenFbModal = document.getElementById('btnOpenFbModal');
+    if (btnOpenFbModal) btnOpenFbModal.addEventListener('click', openFbModal);
+
+    const fbForm = document.getElementById('fbAuthForm');
+    if (fbForm) {
+      fbForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!fbAuth) {
+          showToast('Firebase 초기화 중입니다. 잠시 후 다시 시도해 주세요.');
+          return;
+        }
+        const email = document.getElementById('fbEmailInput').value.trim();
+        const pw = document.getElementById('fbPasswordInput').value;
+        const errEl = document.getElementById('fbAuthError');
+        errEl.textContent = '로그인 중...';
+        try {
+          await fbAuth.signInWithEmailAndPassword(email, pw);
+          document.getElementById('fbAccountModal').classList.add('hidden');
+          showToast('Firebase 로그인 완료! 클라우드 자동동기화를 시작합니다.');
+        } catch (err) {
+          errEl.textContent = firebaseErrorMsg(err);
+        }
+      });
+    }
+
+    const btnFbSignup = document.getElementById('btnFbSignup');
+    if (btnFbSignup) {
+      btnFbSignup.addEventListener('click', async () => {
+        if (!fbAuth) {
+          showToast('Firebase 초기화 중입니다. 잠시 후 다시 시도해 주세요.');
+          return;
+        }
+        const email = document.getElementById('fbEmailInput').value.trim();
+        const pw = document.getElementById('fbPasswordInput').value;
+        const errEl = document.getElementById('fbAuthError');
+        if (!email || pw.length < 6) {
+          errEl.textContent = '이메일을 입력하고 비밀번호를 6자 이상으로 설정해 주세요.';
+          return;
+        }
+        errEl.textContent = '계정 생성 중...';
+        try {
+          await fbAuth.createUserWithEmailAndPassword(email, pw);
+          document.getElementById('fbAccountModal').classList.add('hidden');
+          showToast('Firebase 계정을 만들고 자동동기화를 시작했습니다!');
+        } catch (err) {
+          errEl.textContent = firebaseErrorMsg(err);
+        }
+      });
+    }
+
+    const triggerManualFbSync = async () => {
+      if (!fbReady || !fbUser) {
+        showToast('먼저 Firebase에 로그인해 주세요.');
+        return;
+      }
+      showToast('Firebase 클라우드와 동기화 중...');
+      await refreshFirebaseCloud(true);
+      await pushDiffToFirebase(true);
+      showToast('Firebase 클라우드 동기화 완료!');
+    };
+    const btnFbSyncNow = document.getElementById('btnFbSyncNow');
+    if (btnFbSyncNow) btnFbSyncNow.addEventListener('click', triggerManualFbSync);
+    const btnFbSyncNowSettings = document.getElementById('btnFbSyncNowSettings');
+    if (btnFbSyncNowSettings) btnFbSyncNowSettings.addEventListener('click', triggerManualFbSync);
+
+    const btnFbLogout = document.getElementById('btnFbLogout');
+    if (btnFbLogout) {
+      btnFbLogout.addEventListener('click', async () => {
+        if (!fbAuth) return;
+        try {
+          await fbAuth.signOut();
+          document.getElementById('fbAccountModal').classList.add('hidden');
+          showToast('Firebase 로그아웃했습니다.');
+        } catch (err) {
+          showToast(firebaseErrorMsg(err));
+        }
+      });
+    }
+  }
+
+  // ---------------- Firebase Cloud Auto-Sync (Same project as HaruTodo) ----------------
+  const FIREBASE_CONFIG = {
+    apiKey: 'AIzaSyC2NldXqWXiAXWoekIJBFnNuxy6LJVm_xo',
+    authDomain: 'harutodo-bf5c7.firebaseapp.com',
+    projectId: 'harutodo-bf5c7',
+    storageBucket: 'harutodo-bf5c7.firebasestorage.app',
+    messagingSenderId: '638228683055',
+    appId: '1:638228683055:web:67a7b6f007a54d86d7e9da'
+  };
+  const FB_PENDING_KEY = 'walklog-fb-pending-v1';
+
+  let fbApp = null;
+  let fbAuth = null;
+  let fbDb = null;
+  let fbUser = null;
+  let fbReady = false;
+  let fbInitialized = false;
+  let fbApplyingRemote = false;
+  let fbSaving = false;
+  let fbSaveQueued = false;
+  let fbSyncTimer = null;
+  let fbUnsubs = [];
+  let fbSyncedDays = new Map();
+  let fbSyncedSessions = new Map();
+  let fbSyncedMetaJson = '';
+  let fbLastCloudStatus = '';
+  let fbPendingSync = localStorage.getItem(FB_PENDING_KEY) === '1';
+
+  function setFbPendingSync(flag) {
+    fbPendingSync = Boolean(flag);
+    try {
+      if (fbPendingSync) localStorage.setItem(FB_PENDING_KEY, '1');
+      else localStorage.removeItem(FB_PENDING_KEY);
+    } catch {}
+  }
+
+  function fbSessionDocId(id) {
+    return String(id || '').replace(/[\/.#$\[\]]/g, '_');
+  }
+
+  function fbUserRef() {
+    if (!fbDb || !fbUser) return null;
+    return fbDb.collection('haru_users').doc(fbUser.uid);
+  }
+
+  function fbClearUnsubs() {
+    fbUnsubs.forEach((fn) => {
+      try { fn(); } catch {}
+    });
+    fbUnsubs = [];
+  }
+
+  function firebaseErrorMsg(err) {
+    const code = String(err?.code || '');
+    if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) {
+      return '이메일 또는 비밀번호가 올바르지 않아요.';
+    }
+    if (code.includes('email-already-in-use')) {
+      return '이미 가입된 이메일입니다. [로그인]을 눌러 주세요.';
+    }
+    if (code.includes('weak-password')) {
+      return '비밀번호는 6자 이상으로 설정해 주세요.';
+    }
+    if (code.includes('invalid-email')) {
+      return '올바른 이메일 형식을 입력해 주세요.';
+    }
+    if (code.includes('network-request-failed')) {
+      return 'Firebase 서버에 연결하지 못했어요. 네트워크를 확인해 주세요.';
+    }
+    return err?.message || 'Firebase 로그인 중 오류가 발생했어요.';
+  }
+
+  function updateFirebaseUI(statusNote) {
+    if (statusNote) fbLastCloudStatus = statusNote;
+    const headerBtn = document.getElementById('btnFirebaseAccount');
+    const settingsStatus = document.getElementById('settingsFbStatus');
+    const settingsSyncBtn = document.getElementById('btnFbSyncNowSettings');
+    const authForm = document.getElementById('fbAuthForm');
+    const loggedInView = document.getElementById('fbLoggedInView');
+    const emailEl = document.getElementById('fbUserEmailText');
+    const detailEl = document.getElementById('fbSyncDetailText');
+
+    const connected = Boolean(fbReady && fbUser);
+    if (headerBtn) {
+      headerBtn.classList.toggle('connected', connected);
+      headerBtn.classList.toggle('syncing', connected && fbSaving);
+      headerBtn.title = connected
+        ? `Firebase 연결됨 (${fbUser.email || ''})`
+        : 'Firebase 클라우드 자동동기화 (로그인 필요)';
+    }
+    if (settingsStatus) {
+      settingsStatus.textContent = connected
+        ? `연결됨: ${fbUser.email || ''} · ${fbLastCloudStatus || '실시간 자동동기화 활성'}`
+        : '로그인하면 산책 기록과 GPS 경로가 클라우드에 자동 저장·동기화됩니다. (하루투두 계정 그대로 사용 가능)';
+    }
+    if (settingsSyncBtn) {
+      settingsSyncBtn.classList.toggle('hidden', !connected);
+    }
+    if (authForm && loggedInView) {
+      authForm.classList.toggle('hidden', connected);
+      loggedInView.classList.toggle('hidden', !connected);
+    }
+    if (emailEl && connected) {
+      emailEl.textContent = fbUser.email || fbUser.uid;
+    }
+    if (detailEl && connected) {
+      detailEl.textContent = fbLastCloudStatus || '실시간 자동동기화 활성';
+    }
+  }
+
+  function fbBuildMetaObj() {
+    return {
+      circleSteps: settings.circleSteps,
+      triangleSteps: settings.triangleSteps,
+      xSteps: settings.xSteps,
+      theme: settings.theme
+    };
+  }
+
+  function fbApplyMetaObj(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    let changed = false;
+    ['circleSteps', 'triangleSteps', 'xSteps', 'theme'].forEach((k) => {
+      if (obj[k] !== undefined && settings[k] !== obj[k]) {
+        settings[k] = obj[k];
+        changed = true;
+      }
+    });
+    if (changed) {
+      saveSettings(true);
+      applyTheme();
+    }
+    return changed;
+  }
+
+  async function fbCommitOps(ops) {
+    if (!fbDb || !ops.length) return;
+    const CHUNK = 400;
+    for (let i = 0; i < ops.length; i += CHUNK) {
+      const batch = fbDb.batch();
+      const slice = ops.slice(i, i + CHUNK);
+      slice.forEach((op) => {
+        if (op.type === 'delete') batch.delete(op.ref);
+        else if (op.merge) batch.set(op.ref, op.data, { merge: true });
+        else batch.set(op.ref, op.data);
+      });
+      await batch.commit();
+    }
+  }
+
+  function scheduleFirebaseSync() {
+    if (!fbReady || !fbUser || fbApplyingRemote) return;
+    if (settings.demoLoaded) return;
+    setFbPendingSync(true);
+    clearTimeout(fbSyncTimer);
+    fbSyncTimer = setTimeout(() => {
+      fbSyncTimer = null;
+      pushDiffToFirebase(false);
+    }, 700);
+  }
+
+  async function pushDiffToFirebase(force = false) {
+    if (!fbReady || !fbUser || (!fbInitialized && !force)) return false;
+    if (settings.demoLoaded) return false;
+    if (!navigator.onLine) {
+      setFbPendingSync(true);
+      updateFirebaseUI('오프라인 (연결 시 자동 업로드)');
+      return false;
+    }
+    if (fbSaving) {
+      fbSaveQueued = true;
+      return false;
+    }
+    fbSaving = true;
+    updateFirebaseUI('클라우드 저장 중...');
+    try {
+      const uRef = fbUserRef();
+      const daysCol = uRef.collection('walklog_days');
+      const sessCol = uRef.collection('walklog_sessions');
+      const metaRef = uRef.collection('walklog_meta').doc('state');
+      const nowIso = new Date().toISOString();
+      const ops = [];
+
+      const nextDayMap = new Map();
+      const localDays = store.days || {};
+      Object.keys(localDays).forEach((dateKey) => {
+        const payload = JSON.stringify(localDays[dateKey]);
+        nextDayMap.set(dateKey, payload);
+        if (fbSyncedDays.get(dateKey) !== payload) {
+          ops.push({ type: 'set', ref: daysCol.doc(dateKey), data: { payload, updatedAt: nowIso } });
+        }
+      });
+      fbSyncedDays.forEach((_, dateKey) => {
+        if (!nextDayMap.has(dateKey)) {
+          ops.push({ type: 'delete', ref: daysCol.doc(dateKey) });
+        }
+      });
+
+      const nextSessMap = new Map();
+      (store.sessions || []).forEach((s) => {
+        if (!s || !s.id || String(s.id).startsWith('demo-')) return;
+        const docId = fbSessionDocId(s.id);
+        const payload = JSON.stringify(s);
+        nextSessMap.set(docId, payload);
+        if (fbSyncedSessions.get(docId) !== payload) {
+          ops.push({ type: 'set', ref: sessCol.doc(docId), data: { payload, updatedAt: nowIso } });
+        }
+      });
+      fbSyncedSessions.forEach((_, docId) => {
+        if (!nextSessMap.has(docId)) {
+          ops.push({ type: 'delete', ref: sessCol.doc(docId) });
+        }
+      });
+
+      const metaJson = JSON.stringify(fbBuildMetaObj());
+      if (metaJson !== fbSyncedMetaJson) {
+        ops.push({ type: 'set', ref: metaRef, data: { payload: metaJson, updatedAt: nowIso } });
+      }
+
+      if (ops.length > 0) {
+        await fbCommitOps(ops);
+      }
+
+      fbSyncedDays = nextDayMap;
+      fbSyncedSessions = nextSessMap;
+      fbSyncedMetaJson = metaJson;
+      setFbPendingSync(false);
+      const tStr = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+      updateFirebaseUI(`자동동기화 완료 (${tStr})`);
+      return true;
+    } catch (err) {
+      console.error('Firebase push error:', err);
+      setFbPendingSync(true);
+      updateFirebaseUI('동기화 대기 중 (재시도 예정)');
+      return false;
+    } finally {
+      fbSaving = false;
+      updateFirebaseUI();
+      if (fbSaveQueued) {
+        fbSaveQueued = false;
+        setTimeout(() => pushDiffToFirebase(false), 300);
+      }
+    }
+  }
+
+  async function refreshFirebaseCloud(forceRender = false) {
+    if (!fbDb || !fbUser) return false;
+    const uRef = fbUserRef();
+    try {
+      updateFirebaseUI('클라우드 불러오는 중...');
+      const [dSnap, sSnap, mDoc] = await Promise.all([
+        uRef.collection('walklog_days').get({ source: 'server' }).catch(() => uRef.collection('walklog_days').get()),
+        uRef.collection('walklog_sessions').get({ source: 'server' }).catch(() => uRef.collection('walklog_sessions').get()),
+        uRef.collection('walklog_meta').doc('state').get({ source: 'server' }).catch(() => uRef.collection('walklog_meta').doc('state').get())
+      ]);
+
+      const srvDays = {};
+      const nextDayMap = new Map();
+      dSnap.forEach((doc) => {
+        const pl = doc.data()?.payload;
+        if (typeof pl === 'string') {
+          try {
+            const o = JSON.parse(pl);
+            if (o && typeof o === 'object') {
+              srvDays[doc.id] = o;
+              nextDayMap.set(doc.id, pl);
+            }
+          } catch {}
+        }
+      });
+
+      const srvSessionsMap = new Map();
+      const nextSessMap = new Map();
+      sSnap.forEach((doc) => {
+        const pl = doc.data()?.payload;
+        if (typeof pl === 'string') {
+          try {
+            const o = JSON.parse(pl);
+            if (o && o.id) {
+              srvSessionsMap.set(o.id, o);
+              nextSessMap.set(doc.id, pl);
+            }
+          } catch {}
+        }
+      });
+
+      const hasCloudData = nextDayMap.size > 0 || nextSessMap.size > 0;
+      if (hasCloudData && settings.demoLoaded) {
+        clearDemoData();
+      }
+
+      fbApplyingRemote = true;
+      try {
+        // Merge days (cloud + local non-demo)
+        const mergedDays = { ...srvDays };
+        if (!settings.demoLoaded) {
+          Object.keys(store.days || {}).forEach((k) => {
+            const loc = store.days[k];
+            const cld = mergedDays[k];
+            if (!cld) {
+              mergedDays[k] = loc;
+            } else {
+              mergedDays[k] = {
+                steps: Math.max(Number(cld.steps || 0), Number(loc.steps || 0)),
+                distanceKm: Math.max(Number(cld.distanceKm || 0), Number(loc.distanceKm || 0)),
+                durationMin: Math.max(Number(cld.durationMin || 0), Number(loc.durationMin || 0)),
+                calories: Math.max(Number(cld.calories || 0), Number(loc.calories || 0)),
+                memo: fbPendingSync ? (loc.memo || cld.memo || '') : (cld.memo || loc.memo || '')
+              };
+            }
+          });
+        }
+        store.days = mergedDays;
+
+        // Merge sessions (preserve GPS routes from whichever side has them)
+        const mergedSessMap = new Map(srvSessionsMap);
+        if (!settings.demoLoaded) {
+          (store.sessions || []).forEach((loc) => {
+            if (!loc || !loc.id || String(loc.id).startsWith('demo-')) return;
+            const cld = mergedSessMap.get(loc.id);
+            if (!cld) {
+              mergedSessMap.set(loc.id, loc);
+            } else {
+              const locRoute = Array.isArray(loc.route) ? loc.route : [];
+              const cldRoute = Array.isArray(cld.route) ? cld.route : [];
+              const bestRoute = locRoute.length > cldRoute.length ? locRoute : cldRoute;
+              mergedSessMap.set(loc.id, {
+                ...cld,
+                ...loc,
+                route: bestRoute,
+                consentRequired: bestRoute.length > 1 ? false : Boolean(cld.consentRequired && loc.consentRequired)
+              });
+            }
+          });
+        }
+        store.sessions = Array.from(mergedSessMap.values()).sort((a, b) =>
+          (b.startTime || b.date || '').localeCompare(a.startTime || a.date || '')
+        );
+
+        normalizeSessionTimestamps();
+
+        const mPayload = mDoc.exists ? mDoc.data()?.payload : '';
+        if (typeof mPayload === 'string' && mPayload) {
+          try {
+            if (!fbPendingSync) fbApplyMetaObj(JSON.parse(mPayload));
+            fbSyncedMetaJson = mPayload;
+          } catch {}
+        }
+
+        fbSyncedDays = nextDayMap;
+        fbSyncedSessions = nextSessMap;
+        saveStore(true);
+      } finally {
+        fbApplyingRemote = false;
+      }
+
+      fbInitialized = true;
+      if (forceRender) renderAll();
+
+      // Upload any local-only records or merged updates back to cloud
+      if (!settings.demoLoaded) {
+        await pushDiffToFirebase(true);
+      } else {
+        const tStr = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+        updateFirebaseUI(`실시간 동기화 연결됨 (${tStr})`);
+      }
+      return true;
+    } catch (err) {
+      console.error('Firebase refresh error:', err);
+      updateFirebaseUI('클라우드 불러오기 오류');
+      return false;
+    }
+  }
+
+  function subscribeFirebaseRealtime() {
+    fbClearUnsubs();
+    const uRef = fbUserRef();
+    if (!uRef) return;
+    const onErr = (err) => console.warn('Firebase realtime error:', err);
+
+    fbUnsubs.push(
+      uRef.collection('walklog_days').onSnapshot((snap) => {
+        if (!fbInitialized || snap.metadata?.hasPendingWrites) return;
+        let changed = false;
+        fbApplyingRemote = true;
+        try {
+          snap.docChanges().forEach((chg) => {
+            const dateKey = chg.doc.id;
+            if (chg.type === 'removed') {
+              if (store.days[dateKey]) {
+                delete store.days[dateKey];
+                fbSyncedDays.delete(dateKey);
+                changed = true;
+              }
+            } else {
+              const pl = chg.doc.data()?.payload;
+              if (typeof pl === 'string' && pl !== fbSyncedDays.get(dateKey)) {
+                try {
+                  store.days[dateKey] = JSON.parse(pl);
+                  fbSyncedDays.set(dateKey, pl);
+                  changed = true;
+                } catch {}
+              }
+            }
+          });
+          if (changed) saveStore(true);
+        } finally {
+          fbApplyingRemote = false;
+        }
+        if (changed) {
+          renderAll();
+          const tStr = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+          updateFirebaseUI(`실시간 동기화됨 (${tStr})`);
+        }
+      }, onErr)
+    );
+
+    fbUnsubs.push(
+      uRef.collection('walklog_sessions').onSnapshot((snap) => {
+        if (!fbInitialized || snap.metadata?.hasPendingWrites) return;
+        let changed = false;
+        fbApplyingRemote = true;
+        try {
+          const mapById = new Map((store.sessions || []).map((s) => [s.id, s]));
+          snap.docChanges().forEach((chg) => {
+            const docId = chg.doc.id;
+            if (chg.type === 'removed') {
+              const prevStr = fbSyncedSessions.get(docId);
+              if (prevStr) {
+                try {
+                  const prevObj = JSON.parse(prevStr);
+                  if (prevObj?.id && mapById.has(prevObj.id)) {
+                    mapById.delete(prevObj.id);
+                    changed = true;
+                  }
+                } catch {}
+                fbSyncedSessions.delete(docId);
+              }
+            } else {
+              const pl = chg.doc.data()?.payload;
+              if (typeof pl === 'string' && pl !== fbSyncedSessions.get(docId)) {
+                try {
+                  const obj = JSON.parse(pl);
+                  if (obj && obj.id) {
+                    mapById.set(obj.id, obj);
+                    fbSyncedSessions.set(docId, pl);
+                    changed = true;
+                  }
+                } catch {}
+              }
+            }
+          });
+          if (changed) {
+            store.sessions = Array.from(mapById.values()).sort((a, b) =>
+              (b.startTime || b.date || '').localeCompare(a.startTime || a.date || '')
+            );
+            saveStore(true);
+          }
+        } finally {
+          fbApplyingRemote = false;
+        }
+        if (changed) {
+          renderAll();
+          const tStr = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+          updateFirebaseUI(`실시간 동기화됨 (${tStr})`);
+        }
+      }, onErr)
+    );
+
+    fbUnsubs.push(
+      uRef.collection('walklog_meta').doc('state').onSnapshot((doc) => {
+        if (!fbInitialized || !doc.exists || doc.metadata?.hasPendingWrites) return;
+        const pl = doc.data()?.payload;
+        if (typeof pl !== 'string' || pl === fbSyncedMetaJson) return;
+        fbApplyingRemote = true;
+        try {
+          const changed = fbApplyMetaObj(JSON.parse(pl));
+          fbSyncedMetaJson = pl;
+          if (changed) renderAll();
+        } catch {} finally {
+          fbApplyingRemote = false;
+        }
+      }, onErr)
+    );
+  }
+
+  function initFirebase(attempt = 0) {
+    if (!window.firebase || !window.firebase.auth || !window.firebase.firestore) {
+      if (attempt < 20) setTimeout(() => initFirebase(attempt + 1), 250);
+      return;
+    }
+    try {
+      fbApp = firebase.apps.length ? firebase.app() : firebase.initializeApp(FIREBASE_CONFIG);
+      fbAuth = firebase.auth();
+      fbDb = firebase.firestore();
+      fbAuth.onAuthStateChanged(async (user) => {
+        fbClearUnsubs();
+        if (!user) {
+          fbUser = null;
+          fbReady = false;
+          fbInitialized = false;
+          fbSyncedDays = new Map();
+          fbSyncedSessions = new Map();
+          fbSyncedMetaJson = '';
+          updateFirebaseUI('로그인 필요');
+          return;
+        }
+        fbUser = user;
+        fbReady = true;
+        fbInitialized = false;
+        updateFirebaseUI('연결 중...');
+        await refreshFirebaseCloud(true);
+        subscribeFirebaseRealtime();
+      });
+
+      window.addEventListener('online', () => {
+        if (fbReady && fbPendingSync) pushDiffToFirebase(false);
+      });
+    } catch (e) {
+      console.error('Firebase init error:', e);
+    }
   }
 
   // ---------------- Boot ----------------
@@ -2150,6 +2768,7 @@
     updateSyncSubtitle();
     renderAll();
     checkNativeStatus();
+    initFirebase();
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
