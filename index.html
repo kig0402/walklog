@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.1" />
+  <link rel="stylesheet" href="styles.css?v=2.0.2" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -17,9 +17,7 @@
     <header class="app-header">
       <div class="header-left">
         <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-          </svg>
+          <img src="icon.svg?v=2" alt="" width="34" height="34" style="display:block;border-radius:10px;" />
         </div>
         <div>
           <h1 class="brand-title">산책로그</h1>
@@ -471,10 +469,27 @@
     </div>
   </div>
 
+  <!-- Delete Session Confirm Modal -->
+  <div id="deleteConfirmModal" class="modal-backdrop hidden">
+    <div class="modal-box" style="max-width:340px;">
+      <div class="modal-header">
+        <h3>산책 기록 삭제</h3>
+        <button class="day-popover-close" data-close="deleteConfirmModal">✕</button>
+      </div>
+      <p id="deleteConfirmText" style="margin:0 0 16px;font-size:14px;color:var(--muted);line-height:1.55;">
+        이 산책 기록을 삭제할까요?
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-soft" data-close="deleteConfirmModal">취소</button>
+        <button type="button" id="btnConfirmDeleteSession" class="btn-danger">삭제</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="app.js?v=2.0.1"></script>
+  <script src="app.js?v=2.0.2"></script>
 </body>
 </html>

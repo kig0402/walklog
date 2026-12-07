@@ -224,13 +224,16 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
-            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val sys = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
-            insets
+            WindowInsetsCompat.CONSUMED
         }
 
         rootLayout.addView(webView)
         setContentView(rootLayout)
+        setSystemBarColors(dark = false)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -257,6 +260,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         window.statusBarColor = bg
         @Suppress("DEPRECATION")
         window.navigationBarColor = bg
+        window.decorView.setBackgroundColor(bg)
         if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(bg)
         if (::webView.isInitialized) webView.setBackgroundColor(bg)
         val controller = WindowInsetsControllerCompat(window, window.decorView)

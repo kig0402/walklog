@@ -588,11 +588,60 @@
           <div class="session-title">${escapeHtml(s.title)} ${tag}</div>
           <div class="session-meta">${s.date} ${timeStr} · ${(s.distanceKm || 0).toFixed(2)} km · ${s.durationMin || 0}분${s.steps ? ` · ${formatNumber(s.steps)}보` : ''}</div>
         </div>
-        <div>${routeAction}</div>
+        <div class="session-right">
+          ${routeAction}
+          <button class="session-del-btn" data-del-id="${s.id}" title="기록 삭제" aria-label="기록 삭제">✕</button>
+        </div>
       </div>`;
   }
 
+  let pendingDeleteSessionId = null;
+
+  function askDeleteSession(sessionId) {
+    const s = store.sessions.find((x) => x.id === sessionId);
+    if (!s) return;
+    pendingDeleteSessionId = sessionId;
+    document.getElementById('deleteConfirmText').textContent =
+      `"${s.title}" (${s.date}, ${(s.distanceKm || 0).toFixed(2)}km) 기록을 삭제할까요?`;
+    document.getElementById('deleteConfirmModal').classList.remove('hidden');
+  }
+
+  function executeDeleteSession() {
+    if (!pendingDeleteSessionId) return;
+    const idx = store.sessions.findIndex((x) => x.id === pendingDeleteSessionId);
+    if (idx !== -1) {
+      const removed = store.sessions[idx];
+      store.sessions.splice(idx, 1);
+      // If it was an in-app GPS walk, also subtract its local contribution if day wasn't from Health Connect
+      if (removed.source === 'gps' && store.days[removed.date] && store.days[removed.date].source !== 'health_connect') {
+        const d = store.days[removed.date];
+        d.steps = Math.max(0, (d.steps || 0) - (removed.steps || 0));
+        d.distanceKm = Math.max(0, Number(((d.distanceKm || 0) - (removed.distanceKm || 0)).toFixed(2)));
+        d.durationMin = Math.max(0, (d.durationMin || 0) - (removed.durationMin || 0));
+        d.calories = estimateCalories(d.steps);
+      }
+      if (selectedRouteId === removed.id) {
+        selectedRouteId = null;
+        if (routeLayerGroup) routeLayerGroup.clearLayers();
+      }
+      saveStore();
+      renderAll();
+      if (!document.getElementById('dayPopoverBack').classList.contains('hidden')) {
+        openDayPopover(selectedDate);
+      }
+      showToast('산책 기록을 삭제했습니다.');
+    }
+    pendingDeleteSessionId = null;
+    document.getElementById('deleteConfirmModal').classList.add('hidden');
+  }
+
   function bindSessionClicks(container) {
+    container.querySelectorAll('.session-del-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        askDeleteSession(btn.dataset.delId);
+      });
+    });
     container.querySelectorAll('.btn-route-consent').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1358,6 +1407,8 @@
       document.getElementById('setX').value = settings.xSteps;
       document.getElementById('settingsModal').classList.remove('hidden');
     });
+
+    document.getElementById('btnConfirmDeleteSession').addEventListener('click', executeDeleteSession);
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => {

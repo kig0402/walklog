@@ -532,6 +532,32 @@ body[data-view="calendar"] .hc-banner {
 }
 .source-tag.gps { background: var(--circle-bg); color: var(--circle); }
 
+.session-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.session-del-btn {
+  border: 0;
+  background: transparent;
+  color: #b8bec7;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+.session-del-btn:active, .session-del-btn:hover {
+  background: var(--x-bg);
+  color: var(--red);
+}
+
 .t3-empty {
   padding: 20px 14px;
   text-align: center;
