@@ -62,7 +62,7 @@ import java.time.Period
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
@@ -73,12 +73,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     @Volatile private var hcAvailable: Boolean = false
     @Volatile private var hcHasPermissions: Boolean = false
     private var pendingRouteSessionId: String? = null
-
-    // Live GPS & Step tracking
-    private var locationManager: LocationManager? = null
-    private var sensorManager: SensorManager? = null
-    private var isLiveTracking: Boolean = false
-    private var initialStepCount: Float? = null
+    private var pendingStartTracking: Boolean = false
 
     private val requiredHealthPermissions = setOf(
         HealthPermission.getReadPermission(StepsRecord::class),
@@ -121,8 +116,11 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     ) { results ->
         val locGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (locGranted && isLiveTracking) {
-            beginLocationAndStepListeners()
+        if (locGranted && pendingStartTracking) {
+            pendingStartTracking = false
+            launchForegroundWalkService()
+        } else {
+            pendingStartTracking = false
         }
     }
 
@@ -152,10 +150,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setSystemBarColors(dark = false)
 
-        locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-
         initHealthConnect()
+        attachWalkServiceCallbacks()
 
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Color.WHITE)
@@ -247,11 +243,30 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     override fun onResume() {
         super.onResume()
         refreshHealthConnectStatus()
+        attachWalkServiceCallbacks()
+        if (WalkTrackingService.isRunning) {
+            pushTrackingSnapshotToWeb()
+        }
     }
 
     override fun onDestroy() {
-        stopLocationAndStepListeners()
+        WalkTrackingService.onPointCallback = null
+        WalkTrackingService.onStepCallback = null
         super.onDestroy()
+    }
+
+    private fun attachWalkServiceCallbacks() {
+        WalkTrackingService.onPointCallback = { lat, lng, acc ->
+            evalJs("window.onNativeLocationUpdate && window.onNativeLocationUpdate($lat, $lng, $acc);")
+        }
+        WalkTrackingService.onStepCallback = { stepCount ->
+            evalJs("window.onNativeStepDelta && window.onNativeStepDelta($stepCount);")
+        }
+    }
+
+    private fun pushTrackingSnapshotToWeb() {
+        val snap = JSONObject.quote(WalkTrackingService.getSnapshotJson())
+        evalJs("window.onNativeTrackingSnapshot && window.onNativeTrackingSnapshot($snap);")
     }
 
     private fun setSystemBarColors(dark: Boolean) {
@@ -458,10 +473,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         }
     }
 
-    // ---------------- Live GPS & Step Tracking ----------------
+    // ---------------- Live GPS & Step Tracking (Foreground Service) ----------------
     private fun startLiveTrackingInternal() {
-        isLiveTracking = true
-        initialStepCount = null
         val needed = mutableListOf<String>()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -472,58 +485,41 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         ) {
             needed.add(Manifest.permission.ACTIVITY_RECOGNITION)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
         if (needed.isNotEmpty()) {
+            pendingStartTracking = true
             runtimePermLauncher.launch(needed.toTypedArray())
         } else {
-            beginLocationAndStepListeners()
+            launchForegroundWalkService()
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun beginLocationAndStepListeners() {
-        try {
-            locationManager?.let { lm ->
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 3f, this)
-                }
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4000L, 5f, this)
-                }
-            }
-        } catch (_: Exception) {
+    private fun launchForegroundWalkService() {
+        attachWalkServiceCallbacks()
+        val intent = Intent(this, WalkTrackingService::class.java).apply {
+            action = WalkTrackingService.ACTION_START
         }
-        try {
-            val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
-            if (stepSensor != null) {
-                sensorManager?.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_UI)
-            }
-        } catch (_: Exception) {
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun sendWalkServiceAction(actionName: String) {
+        val intent = Intent(this, WalkTrackingService::class.java).apply {
+            action = actionName
         }
+        try { startService(intent) } catch (_: Exception) {}
     }
 
-    private fun stopLocationAndStepListeners() {
-        isLiveTracking = false
-        initialStepCount = null
-        try { locationManager?.removeUpdates(this) } catch (_: Exception) {}
-        try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
-    }
-
-    override fun onLocationChanged(location: Location) {
-        if (!isLiveTracking) return
-        evalJs("window.onNativeLocationUpdate && window.onNativeLocationUpdate(${location.latitude}, ${location.longitude}, ${location.accuracy});")
-    }
-
-    override fun onSensorChanged(event: SensorEvent?) {
-        if (!isLiveTracking || event == null) return
-        if (event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
-            val total = event.values.firstOrNull() ?: return
-            if (initialStepCount == null) initialStepCount = total
-            val delta = (total - (initialStepCount ?: total)).toInt().coerceAtLeast(0)
-            evalJs("window.onNativeStepDelta && window.onNativeStepDelta($delta);")
+    private fun stopLiveTrackingInternal() {
+        pushTrackingSnapshotToWeb()
+        val intent = Intent(this, WalkTrackingService::class.java).apply {
+            action = WalkTrackingService.ACTION_STOP
         }
+        try { startService(intent) } catch (_: Exception) {}
     }
-
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     // ---------------- JS Bridge ----------------
     inner class WalkLogBridge {
@@ -581,8 +577,23 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         }
 
         @JavascriptInterface
+        fun pauseLiveTracking() {
+            runOnUiThread { sendWalkServiceAction(WalkTrackingService.ACTION_PAUSE) }
+        }
+
+        @JavascriptInterface
+        fun resumeLiveTracking() {
+            runOnUiThread { sendWalkServiceAction(WalkTrackingService.ACTION_RESUME) }
+        }
+
+        @JavascriptInterface
         fun stopLiveTracking() {
-            runOnUiThread { stopLocationAndStepListeners() }
+            runOnUiThread { stopLiveTrackingInternal() }
+        }
+
+        @JavascriptInterface
+        fun getTrackingSnapshot(): String {
+            return WalkTrackingService.getSnapshotJson()
         }
 
         @JavascriptInterface

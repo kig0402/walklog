@@ -466,6 +466,39 @@
     updateLiveUI();
   };
 
+  window.onNativeTrackingSnapshot = function (payload) {
+    try {
+      const snap = typeof payload === 'string' ? JSON.parse(payload) : payload;
+      if (!snap) return;
+      if (Array.isArray(snap.points) && snap.points.length >= liveWalk.points.length) {
+        liveWalk.points = snap.points;
+      }
+      if (typeof snap.distanceM === 'number' && snap.distanceM >= liveWalk.distanceM) {
+        liveWalk.distanceM = snap.distanceM;
+      }
+      if (typeof snap.steps === 'number' && snap.steps >= liveWalk.steps) {
+        liveWalk.steps = snap.steps;
+      }
+      if (snap.startTime && liveWalk.active) {
+        liveWalk.elapsedSec = Math.max(liveWalk.elapsedSec, Math.floor((Date.now() - snap.startTime) / 1000));
+      }
+      if (liveWalk.active) {
+        updateLiveUI();
+        if (map && routeLayerGroup && liveWalk.points.length > 1) {
+          const latlngs = liveWalk.points.map((p) => [p.lat, p.lng]);
+          if (!livePolyline) {
+            routeLayerGroup.clearLayers();
+            livePolyline = L.polyline(latlngs, { color: '#2d7ff9', weight: 5 }).addTo(routeLayerGroup);
+          } else {
+            livePolyline.setLatLngs(latlngs);
+          }
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   function updateSyncSubtitle() {
     const el = document.getElementById('syncStatusText');
     if (!isNative()) {
@@ -1210,6 +1243,12 @@
   }
 
   function stopAndSaveLiveWalk() {
+    // Pull latest native background GPS/step buffer before stopping
+    if (isNative() && window.WalkLogNative.getTrackingSnapshot) {
+      try {
+        window.onNativeTrackingSnapshot(window.WalkLogNative.getTrackingSnapshot());
+      } catch {}
+    }
     clearInterval(liveWalk.timerId);
     if (liveWalk.geoWatchId != null) navigator.geolocation.clearWatch(liveWalk.geoWatchId);
     if (isNative() && window.WalkLogNative.stopLiveTracking) {
@@ -1522,6 +1561,12 @@
     document.getElementById('btnPauseLive').addEventListener('click', () => {
       liveWalk.paused = !liveWalk.paused;
       document.getElementById('btnPauseLive').textContent = liveWalk.paused ? '계속하기' : '일시정지';
+      if (isNative()) {
+        try {
+          if (liveWalk.paused && window.WalkLogNative.pauseLiveTracking) window.WalkLogNative.pauseLiveTracking();
+          if (!liveWalk.paused && window.WalkLogNative.resumeLiveTracking) window.WalkLogNative.resumeLiveTracking();
+        } catch {}
+      }
     });
     document.getElementById('btnStopLive').addEventListener('click', stopAndSaveLiveWalk);
     document.getElementById('btnMinimizeLive').addEventListener('click', () => {
