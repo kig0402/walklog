@@ -80,6 +80,49 @@
     return `${y}-${m}-${day}`;
   }
 
+  function toLocalIsoString(d) {
+    const dt = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dt.getTime())) return '';
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+    const ss = String(dt.getSeconds()).padStart(2, '0');
+    return `${toDateKey(dt)}T${hh}:${mm}:${ss}`;
+  }
+
+  function formatSessionClock(isoStr) {
+    if (!isoStr) return '';
+    if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(isoStr)) {
+      const dt = new Date(isoStr);
+      if (!Number.isNaN(dt.getTime())) {
+        return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      }
+    }
+    return isoStr.slice(11, 16);
+  }
+
+  function normalizeSessionTimestamps() {
+    if (!Array.isArray(store.sessions)) return;
+    let changed = false;
+    store.sessions.forEach((s) => {
+      if (s.startTime && /[zZ]$|[+-]\d{2}:\d{2}$/.test(s.startTime)) {
+        const dt = new Date(s.startTime);
+        if (!Number.isNaN(dt.getTime())) {
+          s.startTime = toLocalIsoString(dt);
+          s.date = toDateKey(dt);
+          changed = true;
+        }
+      }
+      if (s.endTime && /[zZ]$|[+-]\d{2}:\d{2}$/.test(s.endTime)) {
+        const dt = new Date(s.endTime);
+        if (!Number.isNaN(dt.getTime())) {
+          s.endTime = toLocalIsoString(dt);
+          changed = true;
+        }
+      }
+    });
+    if (changed) saveStore();
+  }
+
   function parseDateKey(key) {
     const [y, m, d] = key.split('-').map(Number);
     return new Date(y, m - 1, d);
@@ -616,7 +659,7 @@
   }
 
   function renderSessionRow(s) {
-    const timeStr = s.startTime ? s.startTime.slice(11, 16) : '';
+    const timeStr = formatSessionClock(s.startTime);
     const hasRoute = Array.isArray(s.route) && s.route.length > 1;
     const tag = s.source === 'health_connect'
       ? '<span class="source-tag">삼성 건강</span>'
@@ -1133,7 +1176,7 @@
         daySessions.forEach((s) => {
           const hasGps = Array.isArray(s.route) && s.route.length > 1;
           const timeRange = s.startTime
-            ? `${s.startTime.slice(11, 16)}${s.endTime ? '~' + s.endTime.slice(11, 16) : ''}`
+            ? `${formatSessionClock(s.startTime)}${s.endTime ? '~' + formatSessionClock(s.endTime) : ''}`
             : '';
           const thumbHtml = hasGps
             ? `<div class="agenda-thumb">${renderRouteThumbSvg(s.route)}</div>`
@@ -1544,17 +1587,19 @@
     const durMin = Math.max(1, Math.round(liveWalk.elapsedSec / 60));
     const distKm = Number((liveWalk.distanceM / 1000).toFixed(2));
     const steps = liveWalk.steps || Math.round(liveWalk.distanceM / STRIDE_METERS);
-    const todayKey = toDateKey(new Date());
+    const startDt = new Date(liveWalk.startTime || Date.now());
+    const endDt = new Date();
+    const todayKey = toDateKey(startDt);
 
     const sessionId = 'gps-' + Date.now();
-    const hour = new Date(liveWalk.startTime).getHours();
+    const hour = startDt.getHours();
     const title = hour >= 18 || hour < 5 ? '저녁 산책' : hour < 12 ? '아침 산책' : '오후 산책';
 
     store.sessions.unshift({
       id: sessionId,
       date: todayKey,
-      startTime: new Date(liveWalk.startTime).toISOString(),
-      endTime: new Date().toISOString(),
+      startTime: toLocalIsoString(startDt),
+      endTime: toLocalIsoString(endDt),
       title,
       steps,
       distanceKm: distKm,
@@ -1607,13 +1652,15 @@
         }
         const name = xml.querySelector('trk > name')?.textContent || file.name.replace(/\.gpx$/i, '');
         const timeText = xml.querySelector('trkpt > time')?.textContent;
-        const dateKey = timeText ? timeText.slice(0, 10) : toDateKey(new Date());
+        const gpxDt = timeText && !Number.isNaN(new Date(timeText).getTime()) ? new Date(timeText) : new Date();
+        const dateKey = toDateKey(gpxDt);
+        const localIso = toLocalIsoString(gpxDt);
         const id = 'gpx-' + Date.now();
         store.sessions.unshift({
           id,
           date: dateKey,
-          startTime: timeText || new Date().toISOString(),
-          endTime: timeText || new Date().toISOString(),
+          startTime: localIso,
+          endTime: localIso,
           title: name,
           steps: Math.round(distM / STRIDE_METERS),
           distanceKm: Number((distM / 1000).toFixed(2)),
@@ -1915,15 +1962,136 @@
       renderAll();
       showToast('달력 기준 걸음수가 저장되었습니다.');
     });
-    document.getElementById('btnExportJson').addEventListener('click', () => {
-      const blob = new Blob([JSON.stringify({ settings, store }, null, 2)], { type: 'application/json' });
+    function buildBackupPayload() {
+      return JSON.stringify({ settings, store }, null, 2);
+    }
+
+    function legacyCopy(text) {
+      try {
+        const ta = document.getElementById('backupJsonText');
+        if (ta) {
+          ta.value = text;
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          if (document.execCommand('copy')) return true;
+        }
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.focus();
+        tmp.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(tmp);
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+
+    function copyTextFallback(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(() => true).catch(() => legacyCopy(text));
+      }
+      return Promise.resolve(legacyCopy(text));
+    }
+
+    function triggerBackupFileDownload(jsonText) {
+      const filename = `walklog-backup-${toDateKey(new Date())}.json`;
+      const blob = new Blob([jsonText], { type: 'application/json' });
+      const file = typeof File !== 'undefined' ? new File([blob], filename, { type: 'application/json' }) : null;
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: '산책로그 백업' }).catch(() => {});
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `walklog-backup-${toDateKey(new Date())}.json`;
+      a.download = filename;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast('백업 파일 저장을 요청했습니다.');
+    }
+
+    function applyImportedBackup(parsed) {
+      if (parsed.store) store = parsed.store;
+      if (parsed.settings) settings = Object.assign(settings, parsed.settings);
+      normalizeSessionTimestamps();
+      saveStore();
+      saveSettings();
+      applyTheme();
+      renderAll();
+      showToast('백업 데이터를 복원했습니다.');
+    }
+
+    document.getElementById('btnExportJson').addEventListener('click', () => {
+      const jsonText = buildBackupPayload();
+      const dayCount = Object.keys(store.days || {}).length;
+      const sessCount = (store.sessions || []).length;
+      if (!isNative()) {
+        triggerBackupFileDownload(jsonText);
+        return;
+      }
+      if (window.WalkLogNative && window.WalkLogNative.exportBackupJson) {
+        try {
+          window.WalkLogNative.exportBackupJson(`walklog-backup-${toDateKey(new Date())}.json`, jsonText);
+          return;
+        } catch {}
+      }
+      document.getElementById('settingsModal').classList.add('hidden');
+      const sumEl = document.getElementById('backupSummaryText');
+      if (sumEl) sumEl.textContent = `총 ${dayCount}일 기록 · ${sessCount}개 산책 경로 (${Math.round(jsonText.length / 1024) || 1}KB)`;
+      const ta = document.getElementById('backupJsonText');
+      if (ta) ta.value = jsonText;
+      document.getElementById('backupModal').classList.remove('hidden');
+      copyTextFallback(jsonText).then((copied) => {
+        showToast(copied ? '백업 데이터를 클립보드에 복사했습니다!' : '아래 [클립보드 전체 복사] 버튼을 눌러주세요.');
+      });
     });
+
+    const btnCopyBackup = document.getElementById('btnCopyBackup');
+    if (btnCopyBackup) {
+      btnCopyBackup.addEventListener('click', () => {
+        const ta = document.getElementById('backupJsonText');
+        const text = (ta && ta.value) || buildBackupPayload();
+        copyTextFallback(text).then((copied) => {
+          showToast(copied ? '백업 데이터가 클립보드에 복사되었습니다!' : '텍스트를 길게 눌러 전체 선택 후 복사해주세요.');
+        });
+      });
+    }
+
+    const btnShareOrDownloadBackup = document.getElementById('btnShareOrDownloadBackup');
+    if (btnShareOrDownloadBackup) {
+      btnShareOrDownloadBackup.addEventListener('click', () => {
+        const ta = document.getElementById('backupJsonText');
+        const text = (ta && ta.value) || buildBackupPayload();
+        triggerBackupFileDownload(text);
+      });
+    }
+
+    const btnRestoreBackupText = document.getElementById('btnRestoreBackupText');
+    if (btnRestoreBackupText) {
+      btnRestoreBackupText.addEventListener('click', () => {
+        const ta = document.getElementById('backupJsonText');
+        const raw = ta ? ta.value.trim() : '';
+        if (!raw) {
+          showToast('복원할 백업 JSON 텍스트를 먼저 붙여넣어 주세요.');
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          applyImportedBackup(parsed);
+          document.getElementById('backupModal').classList.add('hidden');
+        } catch {
+          showToast('올바른 백업 JSON 형식이 아닙니다.');
+        }
+      });
+    }
+
     document.getElementById('importJsonInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -1931,12 +2099,7 @@
       r.onload = () => {
         try {
           const parsed = JSON.parse(r.result);
-          if (parsed.store) store = parsed.store;
-          if (parsed.settings) settings = Object.assign(settings, parsed.settings);
-          saveStore();
-          saveSettings();
-          renderAll();
-          showToast('백업 데이터를 복원했습니다.');
+          applyImportedBackup(parsed);
         } catch {
           showToast('올바른 백업 파일이 아닙니다.');
         }
@@ -1970,6 +2133,7 @@
       document.documentElement.classList.add('is-native');
     }
     applyTheme();
+    normalizeSessionTimestamps();
     initStaticBadgeIcons();
     bindEvents();
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {

@@ -1203,9 +1203,9 @@ body[data-view="calendar"] .hc-banner {
   height: 34px;
   padding: 0 11px;
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
@@ -1233,7 +1233,7 @@ body.map-fs-open {
   border: none;
   border-radius: 0;
   box-shadow: none;
-  background: var(--surface);
+  background: var(--paper);
   display: flex;
   flex-direction: column;
 }
@@ -1249,9 +1249,9 @@ body.map-fs-open {
   border-radius: 0;
 }
 .map-card.map-fullscreen .map-fs-btn {
-  top: calc(12px + env(safe-area-inset-top, 0px));
+  top: calc(12px + var(--safe-top));
   right: 12px;
-  background: var(--surface);
+  background: var(--paper);
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.24);
 }
 .map-card.map-fullscreen .map-fs-btn .ico-expand {
@@ -1263,9 +1263,9 @@ body.map-fs-open {
 .map-card.map-fullscreen .map-selected-info {
   margin-top: 0;
   border-radius: 0;
-  border-top: 1px solid var(--border);
-  padding: 11px 16px calc(11px + env(safe-area-inset-bottom, 0px));
-  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 11px 16px calc(11px + var(--safe-bottom));
+  background: var(--paper);
 }
 
 [data-theme="dark"] .walk-map .leaflet-tile-pane {
@@ -1538,6 +1538,20 @@ body.map-fs-open {
   background: var(--bg);
   color: var(--ink);
   font-size: 13.5px;
+}
+
+.backup-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
 }
 
 /* Toast */
