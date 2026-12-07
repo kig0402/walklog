@@ -64,6 +64,7 @@ import java.time.format.DateTimeFormatter
 
 class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener {
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val appUrl = "https://kig0402.github.io/walklog/"
@@ -156,8 +157,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
         initHealthConnect()
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0B1120"))
+        rootLayout = FrameLayout(this).apply {
+            setBackgroundColor(Color.WHITE)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -169,7 +170,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#0B1120"))
+            setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -222,14 +223,14 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             }
         }
 
-        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
             insets
         }
 
-        root.addView(webView)
-        setContentView(root)
+        rootLayout.addView(webView)
+        setContentView(rootLayout)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -251,11 +252,13 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     }
 
     private fun setSystemBarColors(dark: Boolean) {
-        val bg = if (dark) Color.parseColor("#0B1120") else Color.WHITE
+        val bg = if (dark) Color.parseColor("#0F141C") else Color.WHITE
         @Suppress("DEPRECATION")
         window.statusBarColor = bg
         @Suppress("DEPRECATION")
         window.navigationBarColor = bg
+        if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(bg)
+        if (::webView.isInitialized) webView.setBackgroundColor(bg)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = !dark
         controller.isAppearanceLightNavigationBars = !dark

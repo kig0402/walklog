@@ -27,6 +27,12 @@
   font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
 }
 
+/* Android WebView already applies system bar insets natively; avoid double top/bottom padding */
+html.is-native {
+  --safe-top: 0px;
+  --safe-bottom: 0px;
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
   --bg: #0f141c;

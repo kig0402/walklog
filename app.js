@@ -1322,7 +1322,25 @@
   // ---------------- Event Wiring ----------------
   function bindEvents() {
     document.querySelectorAll('.nav-item').forEach((btn) => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        if (target === 'today') {
+          todayViewOffset = 0;
+        } else if (target === 'stats') {
+          statOffset = 0;
+          document.getElementById('chartTooltip').classList.add('hidden');
+        } else if (target === 'calendar') {
+          const now = new Date();
+          calYear = now.getFullYear();
+          calMonth = now.getMonth();
+          selectedDate = toDateKey(now);
+        } else if (target === 'map' && currentTab === 'map') {
+          selectedRouteId = null;
+          if (routeLayerGroup) routeLayerGroup.clearLayers();
+          locateUser(true);
+        }
+        switchTab(target);
+      });
     });
 
     document.getElementById('btnSync').addEventListener('click', triggerNativeSync);
@@ -1539,6 +1557,9 @@
 
   // ---------------- Boot ----------------
   function init() {
+    if (isNative()) {
+      document.documentElement.classList.add('is-native');
+    }
     applyTheme();
     initStaticBadgeIcons();
     bindEvents();
