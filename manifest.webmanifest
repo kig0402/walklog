@@ -1,0 +1,17 @@
+{
+  "name": "산책로그 — 저녁 산책 기록",
+  "short_name": "산책로그",
+  "description": "삼성 건강 연동 걸음수·거리 통계, 달성 달력, 산책 경로 지도",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

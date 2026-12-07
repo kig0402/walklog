@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer emerald progress ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,22 A32,32 0 1,1 26,70"
+        android:strokeWidth="6"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round" />
+    <!-- Evening crescent moon -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M58,34 A15,15 0 1,0 71,56 A12,12 0 1,1 58,34 Z" />
+    <!-- Walk path line -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36,70 C44,62 51,64 57,57 C62,52 66,47 73,46"
+        android:strokeWidth="4.5"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round" />
+    <!-- Start & End pins -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M36,66.5 A3.5,3.5 0 1,1 35.99,66.5 Z" />
+    <path
+        android:fillColor="#F87171"
+        android:pathData="M73,42.5 A3.5,3.5 0 1,1 72.99,42.5 Z" />
+</vector>

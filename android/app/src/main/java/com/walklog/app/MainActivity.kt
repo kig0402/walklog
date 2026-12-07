@@ -1,0 +1,594 @@
+package com.walklog.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.contracts.ExerciseRouteRequestContract
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseRouteResult
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
+import androidx.health.connect.client.request.ReadRecordsRequest
+import androidx.health.connect.client.time.TimeRangeFilter
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.Period
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener {
+
+    private lateinit var webView: WebView
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private val appUrl = "https://kig0402.github.io/walklog/"
+
+    private var healthConnectClient: HealthConnectClient? = null
+    @Volatile private var hcAvailable: Boolean = false
+    @Volatile private var hcHasPermissions: Boolean = false
+    private var pendingRouteSessionId: String? = null
+
+    // Live GPS & Step tracking
+    private var locationManager: LocationManager? = null
+    private var sensorManager: SensorManager? = null
+    private var isLiveTracking: Boolean = false
+    private var initialStepCount: Float? = null
+
+    private val requiredHealthPermissions = setOf(
+        HealthPermission.getReadPermission(StepsRecord::class),
+        HealthPermission.getReadPermission(DistanceRecord::class),
+        HealthPermission.getReadPermission(ExerciseSessionRecord::class),
+        HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
+    )
+
+    private val healthPermissionLauncher = registerForActivityResult(
+        PermissionController.createRequestPermissionResultContract()
+    ) { granted ->
+        val ok = granted.contains(HealthPermission.getReadPermission(StepsRecord::class))
+        hcHasPermissions = ok
+        evalJs("window.onHealthPermissionsResult && window.onHealthPermissionsResult($ok);")
+    }
+
+    private val exerciseRouteLauncher = registerForActivityResult(
+        ExerciseRouteRequestContract()
+    ) { route ->
+        val sid = pendingRouteSessionId
+        pendingRouteSessionId = null
+        val obj = JSONObject()
+        obj.put("sessionId", sid ?: "")
+        val arr = JSONArray()
+        if (route != null) {
+            for (loc in route.route) {
+                val pt = JSONArray()
+                pt.put(loc.latitude)
+                pt.put(loc.longitude)
+                arr.put(pt)
+            }
+        }
+        obj.put("route", arr)
+        val escaped = JSONObject.quote(obj.toString())
+        evalJs("window.onExerciseRouteResult && window.onExerciseRouteResult($escaped);")
+    }
+
+    private val runtimePermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val locGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locGranted && isLiveTracking) {
+            beginLocationAndStepListeners()
+        }
+    }
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = filePathCallback
+        filePathCallback = null
+        if (callback == null) return@registerForActivityResult
+        var results: Array<Uri>? = null
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val data = result.data!!
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                results = Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+            } else if (data.data != null) {
+                results = arrayOf(data.data!!)
+            }
+        }
+        callback.onReceiveValue(results)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        setSystemBarColors(dark = false)
+
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+
+        initHealthConnect()
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.allowFileAccess = true
+            settings.allowContentAccess = true
+            settings.setGeolocationEnabled(true)
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+            addJavascriptInterface(WalkLogBridge(), "WalkLogNative")
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val uri = request?.url ?: return false
+                    if (uri.host == "kig0402.github.io") return false
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    return true
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?
+                ) {
+                    callback?.invoke(origin, true, false)
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    this@MainActivity.filePathCallback?.onReceiveValue(null)
+                    this@MainActivity.filePathCallback = filePathCallback
+                    return try {
+                        val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        fileChooserLauncher.launch(intent)
+                        true
+                    } catch (e: Exception) {
+                        this@MainActivity.filePathCallback = null
+                        false
+                    }
+                }
+            }
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            insets
+        }
+
+        root.addView(webView)
+        setContentView(root)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) webView.goBack() else finish()
+            }
+        })
+
+        webView.loadUrl(appUrl)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshHealthConnectStatus()
+    }
+
+    override fun onDestroy() {
+        stopLocationAndStepListeners()
+        super.onDestroy()
+    }
+
+    private fun setSystemBarColors(dark: Boolean) {
+        val bg = if (dark) Color.parseColor("#0B1120") else Color.WHITE
+        @Suppress("DEPRECATION")
+        window.statusBarColor = bg
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = bg
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+    }
+
+    private fun initHealthConnect() {
+        val status = HealthConnectClient.getSdkStatus(this)
+        hcAvailable = status == HealthConnectClient.SDK_AVAILABLE
+        if (hcAvailable) {
+            healthConnectClient = HealthConnectClient.getOrCreate(this)
+            refreshHealthConnectStatus()
+        }
+    }
+
+    private fun refreshHealthConnectStatus() {
+        val client = healthConnectClient ?: return
+        lifecycleScope.launch {
+            try {
+                val granted = client.permissionController.getGrantedPermissions()
+                hcHasPermissions = granted.contains(HealthPermission.getReadPermission(StepsRecord::class))
+            } catch (_: Exception) {
+                hcHasPermissions = false
+            }
+        }
+    }
+
+    private fun evalJs(script: String) {
+        runOnUiThread {
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(script, null)
+            }
+        }
+    }
+
+    // ---------------- Health Connect Sync ----------------
+    private fun performHealthSync(daysBack: Int) {
+        val client = healthConnectClient
+        if (client == null) {
+            val err = JSONObject().put("error", "헬스 커넥트를 사용할 수 없습니다.").toString()
+            evalJs("window.onHealthDataSynced && window.onHealthDataSynced(${JSONObject.quote(err)});")
+            return
+        }
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val zone = ZoneId.systemDefault()
+                val today = LocalDate.now(zone)
+                val startDate = today.minusDays((daysBack - 1).coerceAtLeast(1).toLong())
+                val startLdt = startDate.atStartOfDay()
+                val endLdt = LocalDateTime.now(zone).plusMinutes(1)
+
+                val dayMap = linkedMapOf<String, MutableMap<String, Any>>()
+
+                // 1. Daily aggregated Steps, Distance, Calories
+                val aggResponse = client.aggregateGroupByPeriod(
+                    AggregateGroupByPeriodRequest(
+                        metrics = setOf(
+                            StepsRecord.COUNT_TOTAL,
+                            DistanceRecord.DISTANCE_TOTAL,
+                            TotalCaloriesBurnedRecord.ENERGY_TOTAL
+                        ),
+                        timeRangeFilter = TimeRangeFilter.between(startLdt, endLdt),
+                        timeRangeSlicer = Period.ofDays(1)
+                    )
+                )
+
+                for (bucket in aggResponse) {
+                    val dateKey = bucket.startTime.toLocalDate().toString()
+                    val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
+                    val distMeters = bucket.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0
+                    val kcal = bucket.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0
+                    if (steps > 0L || distMeters > 0.0) {
+                        dayMap[dateKey] = mutableMapOf(
+                            "date" to dateKey,
+                            "steps" to steps,
+                            "distanceKm" to (distMeters / 1000.0),
+                            "calories" to kcal.toInt(),
+                            "durationMin" to 0
+                        )
+                    }
+                }
+
+                // 2. Exercise sessions (walking / hiking / running) & GPS routes
+                val startInstant = startDate.atStartOfDay(zone).toInstant()
+                val endInstant = Instant.now()
+                val sessionsResp = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = ExerciseSessionRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant)
+                    )
+                )
+
+                val sessionsArr = JSONArray()
+                val isoFmt = DateTimeFormatter.ISO_LOCAL_DATE_TIME
+
+                for (rec in sessionsResp.records) {
+                    val type = rec.exerciseType
+                    val isWalkLike = type == ExerciseSessionRecord.EXERCISE_TYPE_WALKING ||
+                        type == ExerciseSessionRecord.EXERCISE_TYPE_HIKING ||
+                        type == ExerciseSessionRecord.EXERCISE_TYPE_RUNNING ||
+                        type == ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
+                    if (!isWalkLike) continue
+
+                    val sLdt = LocalDateTime.ofInstant(rec.startTime, zone)
+                    val eLdt = LocalDateTime.ofInstant(rec.endTime, zone)
+                    val dateKey = sLdt.toLocalDate().toString()
+                    val durMin = Duration.between(rec.startTime, rec.endTime).toMinutes().coerceAtLeast(1).toInt()
+
+                    // Add session duration to day total
+                    val dEntry = dayMap[dateKey]
+                    if (dEntry != null) {
+                        val prevDur = (dEntry["durationMin"] as? Int) ?: 0
+                        dEntry["durationMin"] = prevDur + durMin
+                    }
+
+                    // Aggregate steps & distance for this specific session window
+                    var sessSteps = 0L
+                    var sessDistKm = 0.0
+                    try {
+                        val sAgg = client.aggregate(
+                            androidx.health.connect.client.request.AggregateRequest(
+                                metrics = setOf(StepsRecord.COUNT_TOTAL, DistanceRecord.DISTANCE_TOTAL),
+                                timeRangeFilter = TimeRangeFilter.between(rec.startTime, rec.endTime)
+                            )
+                        )
+                        sessSteps = sAgg[StepsRecord.COUNT_TOTAL] ?: 0L
+                        sessDistKm = (sAgg[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0) / 1000.0
+                    } catch (_: Exception) {
+                    }
+
+                    val routeArr = JSONArray()
+                    var consentRequired = false
+                    when (val rr = rec.exerciseRouteResult) {
+                        is ExerciseRouteResult.Data -> {
+                            for (loc in rr.exerciseRoute.route) {
+                                val pt = JSONArray()
+                                pt.put(loc.latitude)
+                                pt.put(loc.longitude)
+                                routeArr.put(pt)
+                            }
+                        }
+                        is ExerciseRouteResult.ConsentRequired -> {
+                            consentRequired = true
+                        }
+                        else -> {}
+                    }
+
+                    val title = rec.title?.takeIf { it.isNotBlank() } ?: when (type) {
+                        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> "하이킹 · 산책"
+                        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING -> "러닝 · 걷기"
+                        else -> "삼성 건강 걷기"
+                    }
+
+                    val sObj = JSONObject()
+                    sObj.put("id", rec.metadata.id)
+                    sObj.put("date", dateKey)
+                    sObj.put("startTime", sLdt.format(isoFmt))
+                    sObj.put("endTime", eLdt.format(isoFmt))
+                    sObj.put("title", title)
+                    sObj.put("steps", sessSteps)
+                    sObj.put("distanceKm", sessDistKm)
+                    sObj.put("durationMin", durMin)
+                    sObj.put("route", routeArr)
+                    sObj.put("consentRequired", consentRequired)
+                    sessionsArr.put(sObj)
+                }
+
+                val daysArr = JSONArray()
+                for ((_, v) in dayMap) {
+                    val dObj = JSONObject()
+                    dObj.put("date", v["date"])
+                    dObj.put("steps", v["steps"])
+                    dObj.put("distanceKm", v["distanceKm"])
+                    dObj.put("calories", v["calories"])
+                    dObj.put("durationMin", v["durationMin"])
+                    daysArr.put(dObj)
+                }
+
+                val payload = JSONObject()
+                payload.put("days", daysArr)
+                payload.put("sessions", sessionsArr)
+
+                withContext(Dispatchers.Main) {
+                    val quoted = JSONObject.quote(payload.toString())
+                    evalJs("window.onHealthDataSynced && window.onHealthDataSynced($quoted);")
+                }
+            } catch (e: Exception) {
+                val err = JSONObject().put("error", e.message ?: "알 수 없는 오류").toString()
+                withContext(Dispatchers.Main) {
+                    evalJs("window.onHealthDataSynced && window.onHealthDataSynced(${JSONObject.quote(err)});")
+                }
+            }
+        }
+    }
+
+    // ---------------- Live GPS & Step Tracking ----------------
+    private fun startLiveTrackingInternal() {
+        isLiveTracking = true
+        initialStepCount = null
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.ACTIVITY_RECOGNITION)
+        }
+        if (needed.isNotEmpty()) {
+            runtimePermLauncher.launch(needed.toTypedArray())
+        } else {
+            beginLocationAndStepListeners()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun beginLocationAndStepListeners() {
+        try {
+            locationManager?.let { lm ->
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 3f, this)
+                }
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4000L, 5f, this)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val stepSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+            if (stepSensor != null) {
+                sensorManager?.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_UI)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopLocationAndStepListeners() {
+        isLiveTracking = false
+        initialStepCount = null
+        try { locationManager?.removeUpdates(this) } catch (_: Exception) {}
+        try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
+    }
+
+    override fun onLocationChanged(location: Location) {
+        if (!isLiveTracking) return
+        evalJs("window.onNativeLocationUpdate && window.onNativeLocationUpdate(${location.latitude}, ${location.longitude}, ${location.accuracy});")
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (!isLiveTracking || event == null) return
+        if (event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
+            val total = event.values.firstOrNull() ?: return
+            if (initialStepCount == null) initialStepCount = total
+            val delta = (total - (initialStepCount ?: total)).toInt().coerceAtLeast(0)
+            evalJs("window.onNativeStepDelta && window.onNativeStepDelta($delta);")
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    // ---------------- JS Bridge ----------------
+    inner class WalkLogBridge {
+        @JavascriptInterface
+        fun getHealthConnectStatus(): String {
+            return JSONObject().apply {
+                put("available", hcAvailable)
+                put("hasPermissions", hcHasPermissions)
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun requestHealthPermissions() {
+            runOnUiThread {
+                if (!hcAvailable) {
+                    openHealthConnectSettings()
+                    return@runOnUiThread
+                }
+                healthPermissionLauncher.launch(requiredHealthPermissions)
+            }
+        }
+
+        @JavascriptInterface
+        fun openHealthConnectSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))
+                } catch (_: Exception) {
+                    val intent = Intent(android.provider.Settings.ACTION_SETTINGS)
+                    startActivity(intent)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun syncHealthData(daysBack: Int) {
+            performHealthSync(daysBack.coerceIn(7, 365))
+        }
+
+        @JavascriptInterface
+        fun requestExerciseRoute(sessionId: String) {
+            runOnUiThread {
+                pendingRouteSessionId = sessionId
+                try {
+                    exerciseRouteLauncher.launch(sessionId)
+                } catch (_: Exception) {
+                    pendingRouteSessionId = null
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun startLiveTracking() {
+            runOnUiThread { startLiveTrackingInternal() }
+        }
+
+        @JavascriptInterface
+        fun stopLiveTracking() {
+            runOnUiThread { stopLocationAndStepListeners() }
+        }
+
+        @JavascriptInterface
+        fun setSystemBarTheme(dark: Boolean) {
+            runOnUiThread { setSystemBarColors(dark) }
+        }
+
+        @JavascriptInterface
+        fun hardReload() {
+            runOnUiThread {
+                webView.clearCache(true)
+                webView.loadUrl("$appUrl?t=${System.currentTimeMillis()}")
+            }
+        }
+    }
+}
