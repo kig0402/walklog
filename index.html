@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.3" />
+  <link rel="stylesheet" href="styles.css?v=2.0.4" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -213,14 +213,18 @@
         </div>
       </section>
 
-      <!-- TAB 3: CALENDAR (Fits 1 full page, zero vertical scroll, swipeable, popup on tap!) -->
+      <!-- TAB 3: CALENDAR (Month Grid <-> Agenda List toggle!) -->
       <section id="tab-calendar" class="tab-view calendar-view">
         <div class="cal-head">
           <div class="cal-head-left">
             <span class="cal-head-ico" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             </span>
             <h2 id="calMonthTitle">2026년 12월</h2>
+            <div class="cal-mode-switch" role="tablist" aria-label="달력 보기 전환">
+              <button id="btnCalModeMonth" class="cal-mode-btn active" data-cal-mode="month" title="월간 달력">달력</button>
+              <button id="btnCalModeAgenda" class="cal-mode-btn" data-cal-mode="agenda" title="날짜 목록(아젠다)">목록</button>
+            </div>
           </div>
           <div class="cal-controls">
             <button id="btnCalToday" class="cal-today-btn">오늘</button>
@@ -248,7 +252,7 @@
           </div>
         </div>
 
-        <!-- Full-height Calendar Box (no vertical scroll) -->
+        <!-- View A: Full-height Calendar Box (no vertical scroll) -->
         <div id="calendarSwipeArea" class="t3-calendar-box">
           <div class="cal-weekdays">
             <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
@@ -261,6 +265,9 @@
             <span class="legend-item"><i class="lg-ico" id="lgX"></i> 2천보↓</span>
           </div>
         </div>
+
+        <!-- View B: HaruTodo / Things 3 Style Agenda List -->
+        <div id="calendarAgendaArea" class="cal-agenda-wrap hidden"></div>
       </section>
 
       <!-- TAB 4: MAP & ROUTES -->
@@ -491,6 +498,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="app.js?v=2.0.4"></script>
+  <script src="app.js?v=2.0.5"></script>
 </body>
 </html>

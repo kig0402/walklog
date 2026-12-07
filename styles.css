@@ -700,19 +700,48 @@ body[data-view="calendar"] .hc-banner {
 .cal-head-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  min-width: 0;
 }
 .cal-head-ico {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
 }
 .cal-head h2 {
   margin: 0;
-  font-size: 21px;
+  font-size: 19px;
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--ink);
+  white-space: nowrap;
+}
+.cal-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+  flex: none;
+}
+.cal-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  line-height: 1.1;
+  transition: background 0.15s, color 0.15s;
+}
+.cal-mode-btn.active {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .cal-controls {
   display: flex;
@@ -871,6 +900,148 @@ body[data-view="calendar"] .hc-banner {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* ---------------- CALENDAR AGENDA LIST VIEW (HaruTodo / Things 3 Style) ---------------- */
+.cal-agenda-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  touch-action: pan-y;
+}
+
+.agenda-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.agenda-date-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.agenda-date-left {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.agenda-date-num {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  line-height: 1.1;
+}
+.agenda-date-num.is-today { color: var(--blue); }
+
+.agenda-date-sub {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.agenda-date-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.agenda-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agenda-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.agenda-card:active { background: var(--surface-alt); }
+.agenda-card.has-gps { border-color: rgba(45, 127, 249, 0.28); }
+
+.agenda-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex: none;
+  border: 1px solid var(--line);
+  background: #f0f6ff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+[data-theme="dark"] .agenda-thumb {
+  background: #172133;
+}
+
+.agenda-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.agenda-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agenda-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agenda-card-time {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 600;
+  flex: none;
+}
+
+.agenda-card-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agenda-card-line strong {
+  color: var(--ink);
+  font-weight: 750;
 }
 
 /* ---------------- CALENDAR DAY POPOVER (HaruTodo / Things 3 Style) ---------------- */

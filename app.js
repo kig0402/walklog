@@ -27,6 +27,7 @@
   let statOffset = 0;
   let calYear = new Date().getFullYear();
   let calMonth = new Date().getMonth();
+  let calViewMode = settings.calViewMode || 'month'; // 'month' | 'agenda'
   let selectedDate = toDateKey(new Date());
 
   // Map state
@@ -977,6 +978,185 @@
         openDayPopover(selectedDate);
       });
     });
+
+    // Toggle Month Grid vs Agenda List
+    const isAgenda = calViewMode === 'agenda';
+    document.getElementById('calendarSwipeArea').classList.toggle('hidden', isAgenda);
+    document.getElementById('calendarAgendaArea').classList.toggle('hidden', !isAgenda);
+    document.getElementById('btnCalModeMonth').classList.toggle('active', !isAgenda);
+    document.getElementById('btnCalModeAgenda').classList.toggle('active', isAgenda);
+    if (isAgenda) renderCalendarAgenda();
+  }
+
+  function renderRouteThumbSvg(route) {
+    if (!Array.isArray(route) || route.length < 2) return '';
+    let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+    for (const pt of route) {
+      if (pt[0] < minLat) minLat = pt[0];
+      if (pt[0] > maxLat) maxLat = pt[0];
+      if (pt[1] < minLng) minLng = pt[1];
+      if (pt[1] > maxLng) maxLng = pt[1];
+    }
+    const pad = 7;
+    const size = 46;
+    const inner = size - pad * 2;
+    const latSpan = Math.max(maxLat - minLat, 0.0005);
+    const lngSpan = Math.max(maxLng - minLng, 0.0005);
+    const scale = inner / Math.max(latSpan, lngSpan);
+    const offsetX = pad + (inner - lngSpan * scale) / 2;
+    const offsetY = pad + (inner - latSpan * scale) / 2;
+
+    const coords = route.map((pt) => {
+      const x = offsetX + (pt[1] - minLng) * scale;
+      const y = size - (offsetY + (pt[0] - minLat) * scale);
+      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+    });
+    const polyPts = coords.map((c) => `${c[0]},${c[1]}`).join(' ');
+    const start = coords[0];
+    const end = coords[coords.length - 1];
+
+    return `<svg viewBox="0 0 ${size} ${size}" width="46" height="46" aria-label="GPS 경로 미리보기">
+      <line x1="15" y1="0" x2="15" y2="46" stroke="rgba(45,127,249,0.12)" stroke-width="1"/>
+      <line x1="31" y1="0" x2="31" y2="46" stroke="rgba(45,127,249,0.12)" stroke-width="1"/>
+      <line x1="0" y1="15" x2="46" y2="15" stroke="rgba(45,127,249,0.12)" stroke-width="1"/>
+      <line x1="0" y1="31" x2="46" y2="31" stroke="rgba(45,127,249,0.12)" stroke-width="1"/>
+      <polyline points="${polyPts}" fill="none" stroke="#18a957" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${start[0]}" cy="${start[1]}" r="2.7" fill="#18a957" stroke="#ffffff" stroke-width="1"/>
+      <circle cx="${end[0]}" cy="${end[1]}" r="2.7" fill="#e5484d" stroke="#ffffff" stroke-width="1"/>
+    </svg>`;
+  }
+
+  function renderCalendarAgenda() {
+    const wrap = document.getElementById('calendarAgendaArea');
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const todayKey = toDateKey(new Date());
+    const yestKey = getOffsetDateKey(-1);
+    const daysKor = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
+
+    let html = '';
+    for (let day = daysInMonth; day >= 1; day--) {
+      const key = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (key > todayKey) continue;
+
+      const rec = store.days[key];
+      const daySessions = store.sessions.filter((s) => s.date === key);
+      const steps = Number(rec?.steps || 0);
+      if (steps === 0 && daySessions.length === 0 && !rec?.memo) continue;
+
+      const dt = parseDateKey(key);
+      const isToday = key === todayKey;
+      const relPrefix = isToday ? '오늘 · ' : (key === yestKey ? '어제 · ' : '');
+      const dateNumLabel = (day === daysInMonth || isToday || day === 1) ? `${calMonth + 1}/${day}` : `${day}`;
+      const badge = getBadgeInfo(steps, false);
+      const dist = rec?.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(steps);
+      const dur = rec?.durationMin || Math.round(steps / 105);
+
+      let cardsHtml = '';
+      if (daySessions.length > 0) {
+        // Multiple walks in one day listed cleanly like HaruTodo!
+        daySessions.forEach((s) => {
+          const hasGps = Array.isArray(s.route) && s.route.length > 1;
+          const timeRange = s.startTime
+            ? `${s.startTime.slice(11, 16)}${s.endTime ? '~' + s.endTime.slice(11, 16) : ''}`
+            : '';
+          const thumbHtml = hasGps
+            ? `<div class="agenda-thumb">${renderRouteThumbSvg(s.route)}</div>`
+            : `<div class="agenda-thumb">${getBadgeSvg(badge.type, 22)}</div>`;
+          const sSteps = s.steps ? `${formatNumber(s.steps)}보` : `${formatNumber(steps)}보`;
+          const sDist = `${(s.distanceKm || 0).toFixed(2)} km`;
+          const sDur = `${s.durationMin || 0}분`;
+          const tag = s.source === 'health_connect'
+            ? '<span class="source-tag">삼성 건강</span>'
+            : s.source === 'gps'
+              ? '<span class="source-tag gps">GPS</span>'
+              : '';
+
+          cardsHtml += `
+            <div class="agenda-card ${hasGps ? 'has-gps' : ''}" data-agenda-session="${s.id}" data-agenda-date="${key}">
+              ${thumbHtml}
+              <div class="agenda-card-body">
+                <div class="agenda-card-top">
+                  <span class="agenda-card-title">${escapeHtml(s.title)}</span>
+                  ${tag}
+                  ${timeRange ? `<span class="agenda-card-time">${timeRange}</span>` : ''}
+                </div>
+                <div class="agenda-card-line"><strong>${sSteps}</strong> · ${sDist} · ${sDur}</div>
+              </div>
+              <button class="session-del-btn" data-del-id="${s.id}" title="기록 삭제" aria-label="기록 삭제">✕</button>
+            </div>`;
+        });
+      } else {
+        // Daily step summary card (1-line info)
+        cardsHtml += `
+          <div class="agenda-card" data-agenda-date="${key}">
+            <div class="agenda-thumb">${getBadgeSvg(badge.type, 22)}</div>
+            <div class="agenda-card-body">
+              <div class="agenda-card-top">
+                <span class="agenda-card-title">${rec?.memo ? escapeHtml(rec.memo) : '일일 걷기 기록'}</span>
+              </div>
+              <div class="agenda-card-line"><strong>${formatNumber(steps)}보</strong> · ${dist.toFixed(2)} km · ${dur}분</div>
+            </div>
+          </div>`;
+      }
+
+      html += `
+        <div class="agenda-day-group">
+          <div class="agenda-date-head" data-agenda-date="${key}">
+            <div class="agenda-date-left">
+              <span class="agenda-date-num ${isToday ? 'is-today' : ''}">${dateNumLabel}</span>
+              <span class="agenda-date-sub">${relPrefix}${daysKor[dt.getDay()]}</span>
+            </div>
+            <div class="agenda-date-right">
+              <span>${daySessions.length > 0 ? `${daySessions.length}건` : `${formatNumber(steps)}보`}</span>
+              ${getBadgeSvg(badge.type, 16)}
+            </div>
+          </div>
+          <div class="agenda-cards">${cardsHtml}</div>
+        </div>`;
+    }
+
+    if (!html) {
+      wrap.innerHTML = `<div class="t3-empty">${calYear}년 ${calMonth + 1}월에 기록된 산책 데이터가 없습니다.<br/>좌우 스와이프로 다른 달을 확인해보세요.</div>`;
+      return;
+    }
+
+    wrap.innerHTML = html;
+
+    // Bind delete buttons
+    wrap.querySelectorAll('.session-del-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        askDeleteSession(btn.dataset.delId);
+      });
+    });
+
+    // Bind date headers -> open day popover
+    wrap.querySelectorAll('.agenda-date-head').forEach((el) => {
+      el.addEventListener('click', () => {
+        selectedDate = el.dataset.agendaDate;
+        openDayPopover(selectedDate);
+      });
+    });
+
+    // Bind agenda cards -> GPS route jumps to Map, otherwise opens day popover
+    wrap.querySelectorAll('.agenda-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const sid = card.dataset.agendaSession;
+        if (sid) {
+          const s = store.sessions.find((x) => x.id === sid);
+          if (s && s.route && s.route.length > 1) {
+            selectedRouteId = s.id;
+            switchTab('map');
+            return;
+          } else if (s && s.consentRequired && isNative()) {
+            window.WalkLogNative.requestExerciseRoute(s.id);
+            return;
+          }
+        }
+        selectedDate = card.dataset.agendaDate;
+        openDayPopover(selectedDate);
+      });
+    });
   }
 
   function openDayPopover(key) {
@@ -1517,7 +1697,15 @@
       () => stepStat(-1)   // swipe right -> older period
     );
 
-    // Calendar controls & swipe
+    // Calendar controls, mode toggle & swipe
+    document.querySelectorAll('.cal-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        calViewMode = btn.dataset.calMode;
+        settings.calViewMode = calViewMode;
+        saveSettings();
+        renderCalendar();
+      });
+    });
     document.getElementById('btnCalPrev').addEventListener('click', () => stepCalendarMonth(-1));
     document.getElementById('btnCalNext').addEventListener('click', () => stepCalendarMonth(1));
     document.getElementById('btnCalToday').addEventListener('click', () => {
@@ -1531,6 +1719,11 @@
       document.getElementById('calendarSwipeArea'),
       () => stepCalendarMonth(1),   // swipe left -> next month
       () => stepCalendarMonth(-1)   // swipe right -> previous month
+    );
+    attachHorizontalSwipe(
+      document.getElementById('calendarAgendaArea'),
+      () => stepCalendarMonth(1),
+      () => stepCalendarMonth(-1)
     );
 
     // Day Popover
