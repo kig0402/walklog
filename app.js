@@ -723,6 +723,9 @@
         selectedRouteId = null;
         if (routeLayerGroup) routeLayerGroup.clearLayers();
       }
+      if (typeof markSessionDeletedForCloud === 'function') {
+        markSessionDeletedForCloud(removed.id);
+      }
       saveStore();
       renderAll();
       if (!document.getElementById('dayPopoverBack').classList.contains('hidden')) {
@@ -2240,6 +2243,8 @@
     appId: '1:638228683055:web:67a7b6f007a54d86d7e9da'
   };
   const FB_PENDING_KEY = 'walklog-fb-pending-v1';
+  const FB_SYNCED_UID_KEY = 'walklog-fb-synced-uid-v1';
+  const FB_DELETED_SESS_KEY = 'walklog-fb-deleted-v1';
 
   let fbApp = null;
   let fbAuth = null;
@@ -2251,12 +2256,26 @@
   let fbSaving = false;
   let fbSaveQueued = false;
   let fbSyncTimer = null;
+  let fbLastRefreshAt = 0;
   let fbUnsubs = [];
   let fbSyncedDays = new Map();
   let fbSyncedSessions = new Map();
   let fbSyncedMetaJson = '';
   let fbLastCloudStatus = '';
   let fbPendingSync = localStorage.getItem(FB_PENDING_KEY) === '1';
+  let fbPendingDeleted = new Set(loadJSON(FB_DELETED_SESS_KEY, []));
+
+  function saveFbPendingDeleted() {
+    try {
+      localStorage.setItem(FB_DELETED_SESS_KEY, JSON.stringify(Array.from(fbPendingDeleted)));
+    } catch {}
+  }
+
+  function markSessionDeletedForCloud(sessionId) {
+    if (!sessionId || String(sessionId).startsWith('demo-')) return;
+    fbPendingDeleted.add(sessionId);
+    saveFbPendingDeleted();
+  }
 
   function setFbPendingSync(flag) {
     fbPendingSync = Boolean(flag);
@@ -2456,7 +2475,12 @@
       fbSyncedDays = nextDayMap;
       fbSyncedSessions = nextSessMap;
       fbSyncedMetaJson = metaJson;
+      if (fbPendingDeleted.size > 0) {
+        fbPendingDeleted.clear();
+        saveFbPendingDeleted();
+      }
       setFbPendingSync(false);
+      try { localStorage.setItem(FB_SYNCED_UID_KEY, fbUser.uid); } catch {}
       const tStr = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
       updateFirebaseUI(`자동동기화 완료 (${tStr})`);
       return true;
@@ -2521,11 +2545,14 @@
         clearDemoData();
       }
 
+      const isFirstSyncForUid = localStorage.getItem(FB_SYNCED_UID_KEY) !== fbUser.uid;
+      const shouldMergeLocal = (isFirstSyncForUid || fbPendingSync) && !settings.demoLoaded;
+
       fbApplyingRemote = true;
       try {
-        // Merge days (cloud + local non-demo)
+        // Apply server days; merge local only on first login or offline pending edits
         const mergedDays = { ...srvDays };
-        if (!settings.demoLoaded) {
+        if (shouldMergeLocal) {
           Object.keys(store.days || {}).forEach((k) => {
             const loc = store.days[k];
             const cld = mergedDays[k];
@@ -2537,18 +2564,19 @@
                 distanceKm: Math.max(Number(cld.distanceKm || 0), Number(loc.distanceKm || 0)),
                 durationMin: Math.max(Number(cld.durationMin || 0), Number(loc.durationMin || 0)),
                 calories: Math.max(Number(cld.calories || 0), Number(loc.calories || 0)),
-                memo: fbPendingSync ? (loc.memo || cld.memo || '') : (cld.memo || loc.memo || '')
+                memo: fbPendingSync ? (loc.memo ?? cld.memo ?? '') : (cld.memo || loc.memo || '')
               };
             }
           });
         }
         store.days = mergedDays;
 
-        // Merge sessions (preserve GPS routes from whichever side has them)
+        // Apply server sessions; merge local only on first login or offline pending edits (respecting tombstones)
         const mergedSessMap = new Map(srvSessionsMap);
-        if (!settings.demoLoaded) {
+        fbPendingDeleted.forEach((delId) => mergedSessMap.delete(delId));
+        if (shouldMergeLocal) {
           (store.sessions || []).forEach((loc) => {
-            if (!loc || !loc.id || String(loc.id).startsWith('demo-')) return;
+            if (!loc || !loc.id || String(loc.id).startsWith('demo-') || fbPendingDeleted.has(loc.id)) return;
             const cld = mergedSessMap.get(loc.id);
             if (!cld) {
               mergedSessMap.set(loc.id, loc);
@@ -2587,10 +2615,12 @@
       }
 
       fbInitialized = true;
+      fbLastRefreshAt = Date.now();
+      try { localStorage.setItem(FB_SYNCED_UID_KEY, fbUser.uid); } catch {}
       if (forceRender) renderAll();
 
-      // Upload any local-only records or merged updates back to cloud
-      if (!settings.demoLoaded) {
+      // Upload only if there are local-only records, pending edits, or pending deletes
+      if (shouldMergeLocal || fbPendingDeleted.size > 0) {
         await pushDiffToFirebase(true);
       } else {
         const tStr = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
@@ -2612,7 +2642,7 @@
 
     fbUnsubs.push(
       uRef.collection('walklog_days').onSnapshot((snap) => {
-        if (!fbInitialized || snap.metadata?.hasPendingWrites) return;
+        if (!fbInitialized || fbSaving || fbSyncTimer || snap.metadata?.hasPendingWrites) return;
         let changed = false;
         fbApplyingRemote = true;
         try {
@@ -2649,7 +2679,7 @@
 
     fbUnsubs.push(
       uRef.collection('walklog_sessions').onSnapshot((snap) => {
-        if (!fbInitialized || snap.metadata?.hasPendingWrites) return;
+        if (!fbInitialized || fbSaving || fbSyncTimer || snap.metadata?.hasPendingWrites) return;
         let changed = false;
         fbApplyingRemote = true;
         try {
@@ -2701,7 +2731,7 @@
 
     fbUnsubs.push(
       uRef.collection('walklog_meta').doc('state').onSnapshot((doc) => {
-        if (!fbInitialized || !doc.exists || doc.metadata?.hasPendingWrites) return;
+        if (!fbInitialized || fbSaving || fbSyncTimer || !doc.exists || doc.metadata?.hasPendingWrites) return;
         const pl = doc.data()?.payload;
         if (typeof pl !== 'string' || pl === fbSyncedMetaJson) return;
         fbApplyingRemote = true;
@@ -2747,6 +2777,15 @@
 
       window.addEventListener('online', () => {
         if (fbReady && fbPendingSync) pushDiffToFirebase(false);
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible' || !fbReady || fbSaving || fbSyncTimer) return;
+        if (fbPendingSync && navigator.onLine) {
+          pushDiffToFirebase(false);
+        } else if (Date.now() - fbLastRefreshAt > 30000) {
+          refreshFirebaseCloud(true);
+        }
       });
     } catch (e) {
       console.error('Firebase init error:', e);
