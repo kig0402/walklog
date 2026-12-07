@@ -395,7 +395,8 @@ class MainActivity : AppCompatActivity() {
                 val today = LocalDate.now(zone)
                 val startDate = today.minusDays((daysBack - 1).coerceAtLeast(1).toLong())
                 val startLdt = startDate.atStartOfDay()
-                val endLdt = LocalDateTime.now(zone).plusMinutes(1)
+                // Use tomorrow 00:00 so Period.ofDays(1) aligns cleanly to midnight and never clips Samsung Health interval buckets
+                val endLdt = today.plusDays(1).atStartOfDay()
 
                 val dayMap = linkedMapOf<String, MutableMap<String, Any>>()
 
@@ -430,7 +431,7 @@ class MainActivity : AppCompatActivity() {
 
                 // 2. Exercise sessions (walking / hiking / running) & GPS routes
                 val startInstant = startDate.atStartOfDay(zone).toInstant()
-                val endInstant = Instant.now()
+                val endInstant = today.plusDays(1).atStartOfDay(zone).toInstant()
                 val sessionsResp = client.readRecords(
                     ReadRecordsRequest(
                         recordType = ExerciseSessionRecord::class,

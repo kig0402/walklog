@@ -444,15 +444,19 @@
         const existing = store.days[d.date] || {};
         const hcSteps = Number(d.steps || 0);
         const hcDist = Number(d.distanceKm || 0);
-        const steps = Math.max(hcSteps, existing.source === 'manual' ? Number(existing.steps || 0) : 0);
-        const distanceKm = hcDist > 0 ? Number(hcDist.toFixed(2)) : (existing.distanceKm || estimateDistanceKm(steps));
+        const existingSteps = Number(existing.steps || 0);
+        const keepHigherLocal = existing.source === 'manual' || existing.source === 'gps';
+        const steps = keepHigherLocal ? Math.max(hcSteps, existingSteps) : hcSteps;
+        const distanceKm = (keepHigherLocal && existingSteps > hcSteps && existing.distanceKm)
+          ? Number(existing.distanceKm)
+          : (hcDist > 0 ? Number(hcDist.toFixed(2)) : (existing.distanceKm || estimateDistanceKm(steps)));
         store.days[d.date] = {
           steps,
           distanceKm,
           durationMin: d.durationMin || existing.durationMin || Math.round(steps / 105),
           calories: d.calories || existing.calories || estimateCalories(steps),
           memo: existing.memo || '',
-          source: existing.source === 'manual' && existing.steps > hcSteps ? 'manual' : 'health_connect'
+          source: (keepHigherLocal && existingSteps > hcSteps) ? existing.source : 'health_connect'
         };
       });
 
@@ -487,6 +491,27 @@
       store.sessions = Array.from(sessionById.values()).sort((a, b) =>
         (b.startTime || b.date).localeCompare(a.startTime || a.date)
       );
+
+      // Ensure each day's total steps/distance is never lower than its recorded walk sessions
+      const sessTotalsByDate = {};
+      store.sessions.forEach((s) => {
+        if (!s || !s.date) return;
+        if (!sessTotalsByDate[s.date]) sessTotalsByDate[s.date] = { steps: 0, dist: 0, dur: 0 };
+        sessTotalsByDate[s.date].steps += Number(s.steps || 0);
+        sessTotalsByDate[s.date].dist += Number(s.distanceKm || 0);
+        sessTotalsByDate[s.date].dur += Number(s.durationMin || 0);
+      });
+      Object.keys(sessTotalsByDate).forEach((dateKey) => {
+        const st = sessTotalsByDate[dateKey];
+        const cur = store.days[dateKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '', source: 'gps' };
+        if (st.steps > Number(cur.steps || 0)) {
+          cur.steps = st.steps;
+          cur.distanceKm = Math.max(Number(cur.distanceKm || 0), Number(st.dist.toFixed(2)));
+          cur.durationMin = Math.max(Number(cur.durationMin || 0), st.dur);
+          cur.calories = Math.max(Number(cur.calories || 0), estimateCalories(cur.steps));
+          store.days[dateKey] = cur;
+        }
+      });
 
       store.lastSync = new Date().toISOString();
       saveStore();
