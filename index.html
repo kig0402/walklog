@@ -3,43 +3,47 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#ffffff" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>산책로그 — 저녁 산책 기록</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=1.0.0" />
+  <link rel="stylesheet" href="styles.css?v=2.0.0" />
 </head>
-<body>
+<body data-view="today">
   <div id="app" class="app-shell">
-    <!-- Top Header -->
+    <!-- Top Header (Things 3 clean minimal bar) -->
     <header class="app-header">
       <div class="header-left">
-        <span class="brand-icon" aria-hidden="true">🌙</span>
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </div>
         <div>
           <h1 class="brand-title">산책로그</h1>
           <p id="syncStatusText" class="sync-subtitle">동기화 준비됨</p>
         </div>
       </div>
       <div class="header-actions">
-        <button id="btnSync" class="icon-btn" title="삼성 건강(헬스 커넥트) 동기화" aria-label="동기화">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btnSync" class="round-btn" title="삼성 건강(헬스 커넥트) 동기화" aria-label="동기화">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
             <path d="M3 3v5h5"/>
             <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
             <path d="M16 16h5v5"/>
           </svg>
         </button>
-        <button id="btnTheme" class="icon-btn" title="다크/라이트 모드" aria-label="테마 전환">
-          <svg id="themeIcon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btnTheme" class="round-btn" title="다크/라이트 모드" aria-label="테마 전환">
+          <svg id="themeIcon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
           </svg>
         </button>
-        <button id="btnSettings" class="icon-btn" title="설정 및 삼성 건강 연동 안내" aria-label="설정">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btnSettings" class="round-btn" title="설정 및 삼성 건강 연동 안내" aria-label="설정">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
         </button>
       </div>
@@ -51,17 +55,34 @@
         <strong id="hcBannerTitle">삼성 건강 연동</strong>
         <span id="hcBannerDesc">헬스 커넥트 권한을 허용하면 걸음수·거리·산책 경로가 자동 반영됩니다.</span>
       </div>
-      <button id="btnHcAction" class="btn-pill btn-primary">연동하기</button>
+      <button id="btnHcAction" class="btn-pill btn-blue">연동하기</button>
     </div>
 
-    <!-- Main Scrollable Content -->
-    <main class="app-main">
-      <!-- TAB 1: TODAY -->
+    <!-- Main Content -->
+    <main class="app-main" id="appMain">
+      <!-- TAB 1: TODAY (Swipeable by Day!) -->
       <section id="tab-today" class="tab-view active">
-        <!-- Hero Ring Card -->
-        <div class="card hero-card">
+        <div class="t3-heading">
+          <div class="t3-heading-left">
+            <span class="t3-title-ico ico-today" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="#f5b800"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg>
+            </span>
+            <div>
+              <h2 id="todayHeadingTitle" class="t3-h1">오늘</h2>
+              <p id="todayDateLabel" class="t3-sub">2026년 12월 7일 (월)</p>
+            </div>
+          </div>
+          <div class="today-day-nav">
+            <button id="btnTodayBackToNow" class="today-reset-chip hidden">오늘로</button>
+            <button id="btnTodayPrev" class="cal-nav-btn" aria-label="이전 날">‹</button>
+            <button id="btnTodayNext" class="cal-nav-btn" aria-label="다음 날">›</button>
+          </div>
+        </div>
+
+        <!-- Swipeable Day Hero Card -->
+        <div id="todaySwipeArea" class="t3-card hero-card">
           <div class="hero-top-row">
-            <span id="todayDateLabel" class="date-chip">오늘</span>
+            <span class="swipe-hint">← 좌우 스와이프로 날짜 이동 →</span>
             <span id="todayBadgePill" class="badge-pill badge-none">기록 대기</span>
           </div>
 
@@ -87,51 +108,54 @@
               <strong id="todayDurationValue" class="metric-val">0분</strong>
             </div>
             <div class="metric-item">
-              <span class="metric-label">예상 칼로리</span>
+              <span class="metric-label">칼로리</span>
               <strong id="todayCaloriesValue" class="metric-val">0 kcal</strong>
             </div>
           </div>
         </div>
 
-        <!-- Live Walk Action Card -->
-        <div class="card walk-action-card">
-          <div class="walk-action-info">
-            <h3>저녁 산책 실시간 기록</h3>
-            <p>GPS 경로와 걸음수를 직접 기록하고 지도에 남겨보세요.</p>
-          </div>
+        <!-- Walk Action Row -->
+        <div class="t3-card walk-action-card">
           <div class="walk-action-buttons">
-            <button id="btnStartLiveWalk" class="btn-primary btn-block">
-              <span>▶</span> 산책 시작
+            <button id="btnStartLiveWalk" class="btn-blue btn-block">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              실시간 산책 시작
             </button>
-            <button id="btnManualAdd" class="btn-secondary">
-              + 수동 입력
+            <button id="btnManualAdd" class="btn-soft">
+              + 기록 수정
             </button>
           </div>
         </div>
 
-        <!-- Today's Walk Sessions -->
-        <div class="card">
-          <div class="card-header">
-            <h3>오늘의 산책 · 걷기 기록</h3>
-            <span id="todaySessionCount" class="muted-text">0건</span>
-          </div>
-          <div id="todaySessionList" class="session-list">
-            <div class="empty-state">오늘 기록된 산책 세션이 없습니다.<br/>삼성 건강 동기화 또는 산책 시작을 눌러보세요.</div>
-          </div>
+        <!-- Day's Walk Sessions -->
+        <div class="t3-section-bar">
+          <span id="todaySessionHeading">오늘의 산책 · 걷기 기록</span>
+          <small id="todaySessionCount">0건</small>
+        </div>
+        <div id="todaySessionList" class="session-list">
+          <div class="t3-empty">기록된 산책 세션이 없습니다.<br/>상단 동기화(↻) 또는 산책 시작을 눌러보세요.</div>
         </div>
 
         <!-- Quick Weekly Mini-Strip -->
-        <div class="card">
-          <div class="card-header">
-            <h3>최근 7일 달성 현황</h3>
-            <button id="btnGoCalendar" class="text-link">달력 전체보기 ›</button>
-          </div>
-          <div id="miniWeekStrip" class="mini-week-strip"></div>
+        <div class="t3-section-bar">
+          <span>최근 7일 달성 현황</span>
+          <button id="btnGoCalendar" class="text-link">달력 보기 ›</button>
         </div>
+        <div id="miniWeekStrip" class="mini-week-strip"></div>
       </section>
 
-      <!-- TAB 2: STATS -->
+      <!-- TAB 2: STATS (Swipeable!) -->
       <section id="tab-stats" class="tab-view">
+        <div class="t3-heading compact">
+          <div class="t3-heading-left">
+            <span class="t3-title-ico ico-stats" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="#2d7ff9" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            </span>
+            <h2 class="t3-h1">통계</h2>
+          </div>
+          <span id="statStreakBadge" class="streak-pill">연속 1만보 0일</span>
+        </div>
+
         <div class="segmented-control" role="tablist">
           <button class="seg-btn active" data-period="daily">일별</button>
           <button class="seg-btn" data-period="weekly">주간별</button>
@@ -139,159 +163,189 @@
         </div>
 
         <div class="period-nav">
-          <button id="btnStatPrev" class="nav-arrow" aria-label="이전 기간">‹</button>
+          <button id="btnStatPrev" class="cal-nav-btn" aria-label="이전 기간">‹</button>
           <span id="statPeriodTitle" class="period-title">최근 14일</span>
-          <button id="btnStatNext" class="nav-arrow" aria-label="다음 기간">›</button>
+          <button id="btnStatNext" class="cal-nav-btn" aria-label="다음 기간">›</button>
         </div>
 
-        <!-- Summary KPI Cards -->
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <span class="kpi-label">총 걸음수</span>
-            <strong id="statTotalSteps" class="kpi-val">0</strong>
+        <div id="statsSwipeArea" class="stats-swipe-area">
+          <!-- Summary KPI Cards -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">총 걸음수</span>
+              <strong id="statTotalSteps" class="kpi-val">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">총 거리</span>
+              <strong id="statTotalDist" class="kpi-val">0.0 km</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">일평균 걸음</span>
+              <strong id="statAvgSteps" class="kpi-val">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">1만보 달성</span>
+              <strong id="statGoalDays" class="kpi-val">0일</strong>
+            </div>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-label">총 거리</span>
-            <strong id="statTotalDist" class="kpi-val">0.0 km</strong>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">일평균 걸음</span>
-            <strong id="statAvgSteps" class="kpi-val">0</strong>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">1만보 달성</span>
-            <strong id="statGoalDays" class="kpi-val">0일</strong>
-          </div>
-        </div>
 
-        <!-- Bar Chart Card -->
-        <div class="card chart-card">
-          <div class="card-header">
-            <h3 id="chartTitle">걸음수 추이</h3>
-            <span class="chart-legend-mini">
-              <i class="dot dot-circle"></i>1만+
-              <i class="dot dot-triangle"></i>5천+
-              <i class="dot dot-x"></i>2천↓
-            </span>
+          <!-- Bar Chart Card -->
+          <div class="t3-card chart-card">
+            <div class="card-header">
+              <h3 id="chartTitle">걸음수 추이</h3>
+              <span class="chart-legend-mini">
+                <i class="dot dot-circle"></i>1만+
+                <i class="dot dot-triangle"></i>5천+
+                <i class="dot dot-x"></i>2천↓
+              </span>
+            </div>
+            <div id="chartTooltip" class="chart-tooltip hidden"></div>
+            <div id="stepsChartWrap" class="chart-wrap"></div>
           </div>
-          <div id="chartTooltip" class="chart-tooltip hidden"></div>
-          <div id="stepsChartWrap" class="chart-wrap"></div>
-        </div>
 
-        <!-- Distance Chart Card -->
-        <div class="card chart-card">
-          <div class="card-header">
-            <h3>거리 추이 (km)</h3>
-            <span id="statStreakBadge" class="streak-pill">연속 달성 0일</span>
+          <!-- Distance Chart Card -->
+          <div class="t3-card chart-card">
+            <div class="card-header">
+              <h3>거리 추이 (km)</h3>
+              <span class="swipe-hint-inline">좌우 스와이프 이동</span>
+            </div>
+            <div id="distChartWrap" class="chart-wrap chart-wrap-sm"></div>
           </div>
-          <div id="distChartWrap" class="chart-wrap chart-wrap-sm"></div>
         </div>
       </section>
 
-      <!-- TAB 3: CALENDAR -->
-      <section id="tab-calendar" class="tab-view">
-        <div class="period-nav">
-          <button id="btnCalPrev" class="nav-arrow" aria-label="이전 달">‹</button>
-          <span id="calMonthTitle" class="period-title">2026년 12월</span>
-          <button id="btnCalNext" class="nav-arrow" aria-label="다음 달">›</button>
-        </div>
-
-        <!-- Monthly Badge Summary -->
-        <div class="card cal-summary-card">
-          <div class="cal-summary-item">
-            <span class="cal-mark mark-circle">○</span>
-            <div>
-              <strong id="calCountCircle">0일</strong>
-              <span>1만보 이상</span>
-            </div>
+      <!-- TAB 3: CALENDAR (Fits 1 full page, zero vertical scroll, swipeable, popup on tap!) -->
+      <section id="tab-calendar" class="tab-view calendar-view">
+        <div class="cal-head">
+          <div class="cal-head-left">
+            <span class="cal-head-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            </span>
+            <h2 id="calMonthTitle">2026년 12월</h2>
           </div>
-          <div class="cal-summary-item">
-            <span class="cal-mark mark-triangle">△</span>
-            <div>
-              <strong id="calCountTriangle">0일</strong>
-              <span>5천~1만보</span>
-            </div>
-          </div>
-          <div class="cal-summary-item">
-            <span class="cal-mark mark-x">✕</span>
-            <div>
-              <strong id="calCountX">0일</strong>
-              <span>2천보 이하</span>
-            </div>
+          <div class="cal-controls">
+            <button id="btnCalToday" class="cal-today-btn">오늘</button>
+            <button id="btnCalPrev" class="cal-nav-btn" aria-label="이전 달">‹</button>
+            <button id="btnCalNext" class="cal-nav-btn" aria-label="다음 달">›</button>
           </div>
         </div>
 
-        <!-- Calendar Grid -->
-        <div class="card calendar-card">
+        <!-- Compact Monthly Summary Strip -->
+        <div class="cal-summary-strip">
+          <div class="cal-sum-pill">
+            <span class="badge-svg-inline" id="sumIcoCircle"></span>
+            <span>1만+</span>
+            <strong id="calCountCircle">0일</strong>
+          </div>
+          <div class="cal-sum-pill">
+            <span class="badge-svg-inline" id="sumIcoTriangle"></span>
+            <span>5천+</span>
+            <strong id="calCountTriangle">0일</strong>
+          </div>
+          <div class="cal-sum-pill">
+            <span class="badge-svg-inline" id="sumIcoX"></span>
+            <span>2천↓</span>
+            <strong id="calCountX">0일</strong>
+          </div>
+        </div>
+
+        <!-- Full-height Calendar Box (no vertical scroll) -->
+        <div id="calendarSwipeArea" class="t3-calendar-box">
           <div class="cal-weekdays">
             <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
           </div>
           <div id="calendarGrid" class="cal-grid"></div>
           <div class="cal-legend-footer">
-            <span><b class="txt-circle">○</b> 10,000보↑</span>
-            <span><b class="txt-triangle">△</b> 5,000~9,999보</span>
-            <span><b class="txt-mid">·</b> 2,001~4,999보</span>
-            <span><b class="txt-x">✕</b> 2,000보↓</span>
+            <span class="legend-item"><i class="lg-ico" id="lgCircle"></i> 1만보↑</span>
+            <span class="legend-item"><i class="lg-ico" id="lgTriangle"></i> 5천~1만</span>
+            <span class="legend-item"><i class="lg-ico" id="lgMid"></i> 2천~5천</span>
+            <span class="legend-item"><i class="lg-ico" id="lgX"></i> 2천보↓</span>
           </div>
-        </div>
-
-        <!-- Selected Date Detail Card -->
-        <div id="calDetailCard" class="card cal-detail-card">
-          <div class="card-header">
-            <h3 id="calDetailDate">날짜를 선택하세요</h3>
-            <button id="btnCalEditDay" class="text-link">수정</button>
-          </div>
-          <div id="calDetailBody" class="cal-detail-body"></div>
         </div>
       </section>
 
       <!-- TAB 4: MAP & ROUTES -->
       <section id="tab-map" class="tab-view">
-        <div class="card map-card">
-          <div class="map-toolbar">
-            <h3>산책 경로 지도</h3>
-            <div class="map-toolbar-actions">
-              <label class="btn-chip" for="gpxFileInput">+ GPX 불러오기</label>
-              <input id="gpxFileInput" type="file" accept=".gpx,application/gpx+xml" class="hidden" />
-            </div>
+        <div class="t3-heading compact">
+          <div class="t3-heading-left">
+            <span class="t3-title-ico ico-map" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#18a957" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            </span>
+            <h2 class="t3-h1">산책 지도</h2>
           </div>
+          <button id="btnLocateMe" class="btn-chip-blue">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+            내 위치
+          </button>
+        </div>
+
+        <div class="t3-card map-card">
           <div id="walkMap" class="walk-map"></div>
           <div id="mapSelectedInfo" class="map-selected-info">
-            경로를 선택하거나 실시간 산책을 시작하면 지도에 이동 경로가 표시됩니다.
+            현재 위치를 확인하는 중입니다...
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h3>저장된 산책 경로</h3>
-            <span id="routeCountLabel" class="muted-text">0개</span>
-          </div>
-          <div id="routeList" class="route-list">
-            <div class="empty-state">표시할 GPS 경로가 없습니다.<br/>삼성 건강 GPS 운동을 동기화하거나 앱에서 산책을 시작해보세요.</div>
-          </div>
+        <div class="t3-section-bar">
+          <span>저장된 산책 경로</span>
+          <small id="routeCountLabel">0개</small>
+        </div>
+        <div id="routeList" class="route-list">
+          <div class="t3-empty">표시할 GPS 경로가 없습니다.<br/>삼성 건강 GPS 운동을 동기화하거나 <strong>실시간 산책 시작</strong>을 눌러보세요.</div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Navigation -->
+    <!-- Bottom Navigation (Things 3 translucent glass bar with signature colored icons) -->
     <nav class="bottom-nav" aria-label="메인 메뉴">
       <button class="nav-item active" data-tab="today">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4v6l4 2"/><circle cx="12" cy="12" r="9"/></svg>
+        <span class="nav-ico nav-ico-today">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 2.6l2.85 5.77 6.37.93-4.61 4.49 1.09 6.35L12 17.14l-5.7 3 1.09-6.35-4.61-4.49 6.37-.93L12 2.6z"/></svg>
+        </span>
         <span>오늘</span>
       </button>
       <button class="nav-item" data-tab="stats">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span class="nav-ico nav-ico-stats">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="13" width="3.5" height="7" rx="1"/><rect x="10.25" y="4" width="3.5" height="16" rx="1"/><rect x="16.5" y="9" width="3.5" height="11" rx="1"/></svg>
+        </span>
         <span>통계</span>
       </button>
       <button class="nav-item" data-tab="calendar">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span class="nav-ico nav-ico-calendar">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><line x1="16" y1="2.5" x2="16" y2="6.5"/><line x1="8" y1="2.5" x2="8" y2="6.5"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        </span>
         <span>달력</span>
       </button>
       <button class="nav-item" data-tab="map">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+        <span class="nav-ico nav-ico-map">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 6.5-9 12.5-9 12.5S3 16.5 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+        </span>
         <span>지도</span>
       </button>
     </nav>
+  </div>
+
+  <!-- Calendar Day Popover (HaruTodo / Things 3 style!) -->
+  <div id="dayPopoverBack" class="day-popover-back hidden">
+    <div id="dayPopover" class="day-popover" role="dialog" aria-modal="true">
+      <div class="day-popover-head">
+        <div class="day-popover-title-wrap">
+          <span id="dayPopBadgeIco" class="day-pop-badge-ico"></span>
+          <div>
+            <div id="dayPopDate" class="day-popover-title">2026년 12월 7일 (월)</div>
+            <div id="dayPopSubtitle" class="day-popover-sub">1만보 완료</div>
+          </div>
+        </div>
+        <button id="btnCloseDayPop" class="day-popover-close" aria-label="닫기">✕</button>
+      </div>
+
+      <div id="dayPopBody" class="day-pop-body"></div>
+
+      <div class="day-pop-actions">
+        <button id="btnDayPopEdit" class="btn-soft btn-sm">기록 · 메모 수정</button>
+        <button id="btnDayPopOpenToday" class="btn-blue btn-sm">이 날 상세 보기</button>
+      </div>
+    </div>
   </div>
 
   <!-- Live Walk Recording Overlay -->
@@ -319,7 +373,7 @@
       </div>
       <p id="liveGpsStatus" class="live-gps-status">GPS 신호 수신 중...</p>
       <div class="live-controls">
-        <button id="btnPauseLive" class="btn-secondary btn-lg">일시정지</button>
+        <button id="btnPauseLive" class="btn-soft btn-lg">일시정지</button>
         <button id="btnStopLive" class="btn-danger btn-lg">산책 종료 · 저장</button>
       </div>
     </div>
@@ -335,8 +389,8 @@
   <div id="manualModal" class="modal-backdrop hidden">
     <div class="modal-box">
       <div class="modal-header">
-        <h3 id="manualModalTitle">산책 기록 입력</h3>
-        <button class="modal-close" data-close="manualModal">✕</button>
+        <h3 id="manualModalTitle">산책 기록 수정</h3>
+        <button class="day-popover-close" data-close="manualModal">✕</button>
       </div>
       <form id="manualForm" class="modal-form">
         <label>
@@ -360,8 +414,8 @@
           <input type="text" id="inputMemo" maxlength="100" placeholder="예: 한강 저녁 산책, 바람 선선함" />
         </label>
         <div class="modal-actions">
-          <button type="button" class="btn-secondary" data-close="manualModal">취소</button>
-          <button type="submit" class="btn-primary">저장</button>
+          <button type="button" class="btn-soft" data-close="manualModal">취소</button>
+          <button type="submit" class="btn-blue">저장</button>
         </div>
       </form>
     </div>
@@ -372,21 +426,20 @@
     <div class="modal-box modal-tall">
       <div class="modal-header">
         <h3>설정 및 삼성 건강 연동</h3>
-        <button class="modal-close" data-close="settingsModal">✕</button>
+        <button class="day-popover-close" data-close="settingsModal">✕</button>
       </div>
       <div class="settings-content">
         <div class="settings-section">
           <h4>📱 갤럭시 S25 · 삼성 건강 연동 방법</h4>
           <ol class="guide-steps">
             <li><strong>삼성 헬스</strong> 앱 → 우측 상단 <strong>⋮ 설정</strong> → <strong>헬스 커넥트</strong> → <strong>데이터 권한</strong>에서 <strong>걸음 수, 거리, 운동, 운동 경로</strong> 모두 허용</li>
-            <li>아래 <strong>헬스 커넥트 권한 요청</strong> 버튼을 눌러 <strong>산책로그</strong>의 읽기 권한을 허용</li>
-            <li>상단 <strong>동기화(↻)</strong> 버튼을 누르면 최근 90일 걸음수·거리와 GPS 산책 경로가 자동으로 들어옵니다!</li>
+            <li>아래 <strong>헬스 커넥트 권한 요청</strong> 버튼을 눌러 <strong>산책로그</strong>의 읽기 권한 허용</li>
+            <li>상단 <strong>동기화(↻)</strong> 버튼을 누르면 최근 90일 걸음수·거리와 GPS 산책 경로가 자동 반영됩니다.</li>
           </ol>
           <div class="settings-btn-row">
-            <button id="btnRequestHcPerm" class="btn-primary">헬스 커넥트 권한 요청</button>
-            <button id="btnOpenHcSettings" class="btn-secondary">헬스 커넥트 설정 열기</button>
+            <button id="btnRequestHcPerm" class="btn-blue btn-sm">헬스 커넥트 권한 요청</button>
+            <button id="btnOpenHcSettings" class="btn-soft btn-sm">헬스 커넥트 설정 열기</button>
           </div>
-          <p class="hint-text">※ 삼성 헬스에서 <strong>운동 → 걷기(GPS 켜짐)</strong>로 기록한 산책은 지도 경로까지 불러올 수 있으며, 앱 내 <strong>산책 시작</strong>으로 직접 GPS 경로를 기록할 수도 있습니다.</p>
         </div>
 
         <div class="settings-section">
@@ -396,20 +449,23 @@
             <label>△ 세모 (이상)<input type="number" id="setTriangle" value="5000" step="500" /></label>
             <label>✕ 미달 (이하)<input type="number" id="setX" value="2000" step="500" /></label>
           </div>
-          <button id="btnSaveThresholds" class="btn-secondary btn-sm">기준 저장</button>
+          <button id="btnSaveThresholds" class="btn-soft btn-sm">기준 저장</button>
         </div>
 
         <div class="settings-section">
-          <h4>💾 데이터 관리</h4>
+          <h4>💾 데이터 관리 및 GPX 경로 가져오기</h4>
           <div class="settings-btn-row">
-            <button id="btnExportJson" class="btn-secondary btn-sm">백업 내보내기 (JSON)</button>
-            <label class="btn-secondary btn-sm" for="importJsonInput">백업 불러오기</label>
+            <label class="btn-soft btn-sm" for="gpxFileInput">GPX 경로 파일 불러오기</label>
+            <input id="gpxFileInput" type="file" accept=".gpx,application/gpx+xml" class="hidden" />
+            <button id="btnExportJson" class="btn-soft btn-sm">백업 내보내기</button>
+            <label class="btn-soft btn-sm" for="importJsonInput">백업 불러오기</label>
             <input id="importJsonInput" type="file" accept=".json,application/json" class="hidden" />
           </div>
           <div class="settings-btn-row" style="margin-top:8px;">
-            <button id="btnToggleDemo" class="btn-secondary btn-sm">샘플 데이터 넣기/지우기</button>
-            <button id="btnHardRefresh" class="btn-secondary btn-sm">앱 최신버전 새로고침</button>
+            <button id="btnToggleDemo" class="btn-soft btn-sm">샘플 데이터 넣기/지우기</button>
+            <button id="btnHardRefresh" class="btn-soft btn-sm">앱 최신버전 새로고침</button>
           </div>
+          <p class="hint-text">※ GPX는 삼성 헬스·가민·스트라바 등에서 내보낸 GPS 산책 경로 파일(.gpx)을 지도에 추가하는 고급 기능입니다.</p>
         </div>
       </div>
     </div>
@@ -419,6 +475,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="app.js?v=1.0.0"></script>
+  <script src="app.js?v=2.0.0"></script>
 </body>
 </html>

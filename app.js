@@ -2,11 +2,11 @@
   'use strict';
 
   const STORAGE_KEY = 'walklog_data_v1';
-  const SETTINGS_KEY = 'walklog_settings_v1';
-  const STRIDE_METERS = 0.72; // average walking stride in meters
+  const SETTINGS_KEY = 'walklog_settings_v2';
+  const STRIDE_METERS = 0.72;
 
   const defaultSettings = {
-    theme: 'auto', // 'light' | 'dark' | 'auto'
+    theme: 'light', // Things 3 clean light default
     circleSteps: 10000,
     triangleSteps: 5000,
     xSteps: 2000,
@@ -15,22 +15,25 @@
 
   let settings = loadJSON(SETTINGS_KEY, defaultSettings);
   let store = loadJSON(STORAGE_KEY, {
-    days: {},       // { 'YYYY-MM-DD': { steps, distanceKm, durationMin, calories, memo, source } }
-    sessions: [],   // [{ id, date, startTime, endTime, title, steps, distanceKm, durationMin, source, route: [[lat,lng],...], consentRequired }]
+    days: {},
+    sessions: [],
     lastSync: null
   });
 
   // UI state
   let currentTab = 'today';
-  let statPeriod = 'daily'; // 'daily' | 'weekly' | 'monthly'
-  let statOffset = 0;       // 0 = latest window, -1 = previous, etc.
+  let todayViewOffset = 0; // 0 = today, -1 = yesterday, -2 = 2 days ago...
+  let statPeriod = 'daily';
+  let statOffset = 0;
   let calYear = new Date().getFullYear();
-  let calMonth = new Date().getMonth(); // 0..11
+  let calMonth = new Date().getMonth();
   let selectedDate = toDateKey(new Date());
 
   // Map state
   let map = null;
   let routeLayerGroup = null;
+  let userLocLayer = null;
+  let lastKnownUserLoc = null; // [lat, lng, accuracy]
   let livePolyline = null;
   let selectedRouteId = null;
 
@@ -42,10 +45,9 @@
     elapsedSec: 0,
     timerId: null,
     geoWatchId: null,
-    points: [],     // [{ lat, lng, ts }]
+    points: [],
     distanceM: 0,
-    steps: 0,
-    baseNativeSteps: null
+    steps: 0
   };
 
   const isNative = () => typeof window.WalkLogNative !== 'undefined';
@@ -82,6 +84,12 @@
     return new Date(y, m - 1, d);
   }
 
+  function getOffsetDateKey(offsetDays) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return toDateKey(d);
+  }
+
   function formatKoreanDate(key) {
     const dt = parseDateKey(key);
     const days = ['일', '월', '화', '수', '목', '금', '토'];
@@ -116,19 +124,84 @@
     return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
+  // ---------------- Crisp SVG Shapes for Calendar & Badges ----------------
+  function getBadgeSvg(type, size = 22) {
+    if (type === 'circle') {
+      return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-label="완료">
+        <circle cx="12" cy="12" r="8.5" fill="rgba(24,169,87,0.16)" stroke="#18a957" stroke-width="3.2"/>
+      </svg>`;
+    }
+    if (type === 'triangle') {
+      return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-label="세모">
+        <path d="M12 4.2L20.4 19.2H3.6L12 4.2Z" fill="rgba(245,158,11,0.18)" stroke="#f59e0b" stroke-width="3" stroke-linejoin="round"/>
+      </svg>`;
+    }
+    if (type === 'mid') {
+      return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-label="보통">
+        <circle cx="12" cy="12" r="4.2" fill="#94a3b8"/>
+      </svg>`;
+    }
+    if (type === 'x') {
+      return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-label="미달">
+        <path d="M6.2 6.2L17.8 17.8M17.8 6.2L6.2 17.8" stroke="#e5484d" stroke-width="3.3" stroke-linecap="round"/>
+      </svg>`;
+    }
+    return '';
+  }
+
   function getBadgeInfo(steps, isFuture = false) {
-    if (isFuture) return { type: 'none', symbol: '', label: '예정', cls: 'badge-none', txtCls: '' };
+    if (isFuture) return { type: 'none', label: '예정', cls: 'badge-none', color: 'var(--blue)' };
     const s = Number(steps || 0);
     if (s >= settings.circleSteps) {
-      return { type: 'circle', symbol: '○', label: '1만보 완료 ○', cls: 'badge-circle', txtCls: 'txt-circle', color: 'var(--circle)' };
+      return { type: 'circle', label: '1만보 완료', cls: 'badge-circle', color: 'var(--circle)' };
     }
     if (s >= settings.triangleSteps) {
-      return { type: 'triangle', symbol: '△', label: '5천보 이상 △', cls: 'badge-triangle', txtCls: 'txt-triangle', color: 'var(--triangle)' };
+      return { type: 'triangle', label: '5천보 이상', cls: 'badge-triangle', color: 'var(--triangle)' };
     }
     if (s > settings.xSteps) {
-      return { type: 'mid', symbol: '·', label: '조금 더 걸어봐요', cls: 'badge-mid', txtCls: 'txt-mid', color: 'var(--mid)' };
+      return { type: 'mid', label: '2천~5천보', cls: 'badge-mid', color: 'var(--blue)' };
     }
-    return { type: 'x', symbol: '✕', label: '2천보 이하 ✕', cls: 'badge-x', txtCls: 'txt-x', color: 'var(--x)' };
+    return { type: 'x', label: '2천보 이하', cls: 'badge-x', color: 'var(--x)' };
+  }
+
+  function initStaticBadgeIcons() {
+    const mapIds = [
+      ['sumIcoCircle', 'circle', 16],
+      ['sumIcoTriangle', 'triangle', 16],
+      ['sumIcoX', 'x', 15],
+      ['lgCircle', 'circle', 14],
+      ['lgTriangle', 'triangle', 14],
+      ['lgMid', 'mid', 12],
+      ['lgX', 'x', 13]
+    ];
+    mapIds.forEach(([id, type, sz]) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = getBadgeSvg(type, sz);
+    });
+  }
+
+  // ---------------- Touch Swipe Helper ----------------
+  function attachHorizontalSwipe(el, onSwipeLeft, onSwipeRight) {
+    if (!el) return;
+    let startX = 0, startY = 0, tracking = false;
+    el.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      tracking = true;
+    }, { passive: true });
+
+    el.addEventListener('touchend', (e) => {
+      if (!tracking || e.changedTouches.length !== 1) return;
+      tracking = false;
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      // Require clearly horizontal swipe >= 48px
+      if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        if (dx < 0) onSwipeLeft();
+        else onSwipeRight();
+      }
+    }, { passive: true });
   }
 
   let toastTimer = null;
@@ -137,21 +210,15 @@
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
   }
 
   // ---------------- Theme ----------------
   function applyTheme() {
-    let dark = false;
-    if (settings.theme === 'dark') dark = true;
-    else if (settings.theme === 'light') dark = false;
-    else {
-      const hour = new Date().getHours();
-      dark = hour >= 19 || hour < 6; // Evening walk auto dark mode!
-    }
+    const dark = settings.theme === 'dark';
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#0b1120' : '#ffffff');
+    if (meta) meta.setAttribute('content', dark ? '#0f141c' : '#ffffff');
     if (isNative() && window.WalkLogNative.setSystemBarTheme) {
       try { window.WalkLogNative.setSystemBarTheme(dark); } catch {}
     }
@@ -161,7 +228,7 @@
   function loadDemoData() {
     const today = new Date();
     const pattern = [11420, 8350, 12800, 1650, 6200, 10450, 3400, 14200, 9100, 10890, 1200, 7450, 11200, 5600, 10150, 4200, 13400, 8800, 1900, 10600, 6900];
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 35; i++) {
       const d = new Date(today);
       d.setDate(today.getDate() - i);
       const key = toDateKey(d);
@@ -235,7 +302,7 @@
     if (!isNative()) {
       banner.classList.remove('hidden');
       title.textContent = '웹 미리보기 모드';
-      desc.textContent = '갤럭시 S25에 APK를 설치하면 삼성 건강(헬스 커넥트)과 자동 연동됩니다.';
+      desc.textContent = '갤럭시 S25 APK에서는 삼성 건강과 자동 연동됩니다.';
       btn.textContent = settings.demoLoaded ? '샘플 지우기' : '샘플 보기';
       btn.onclick = () => {
         if (settings.demoLoaded) {
@@ -294,7 +361,6 @@
     }
   }
 
-  // Callbacks invoked by Android Kotlin WebView
   window.onHealthPermissionsResult = function (granted) {
     if (granted) {
       showToast('헬스 커넥트 권한이 허용되었습니다! 동기화를 시작합니다.');
@@ -317,12 +383,10 @@
         return;
       }
 
-      // Clear demo data once real health data arrives
       if (settings.demoLoaded && (data.days?.length || data.sessions?.length)) {
         clearDemoData();
       }
 
-      // Merge daily records
       (data.days || []).forEach((d) => {
         const existing = store.days[d.date] || {};
         const hcSteps = Number(d.steps || 0);
@@ -339,7 +403,6 @@
         };
       });
 
-      // Merge sessions (keep in-app GPS / GPX sessions, replace health_connect sessions)
       const localSessions = store.sessions.filter((s) => s.source !== 'health_connect');
       const hcSessions = (data.sessions || []).map((s) => ({
         id: s.id,
@@ -392,6 +455,7 @@
   };
 
   window.onNativeLocationUpdate = function (lat, lng, accuracy) {
+    updateUserLocationMarker(lat, lng, accuracy, false);
     if (!liveWalk.active || liveWalk.paused) return;
     handleNewGpsPoint(lat, lng, accuracy);
   };
@@ -418,16 +482,29 @@
     el.textContent = `마지막 동기화 ${hh}:${mm}`;
   }
 
-  // ---------------- Render: TODAY ----------------
+  // ---------------- Render: TODAY (Swipeable Day View) ----------------
   function renderToday() {
-    const todayKey = toDateKey(new Date());
-    const rec = store.days[todayKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0 };
+    const viewKey = getOffsetDateKey(todayViewOffset);
+    const rec = store.days[viewKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0 };
     const steps = Number(rec.steps || 0);
     const dist = rec.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(steps);
     const dur = rec.durationMin || Math.round(steps / 105);
     const cal = rec.calories || estimateCalories(steps);
 
-    document.getElementById('todayDateLabel').textContent = formatKoreanDate(todayKey);
+    // Relative title: 오늘 / 어제 / 그저께 / M월 D일
+    let headingTitle = '오늘';
+    if (todayViewOffset === -1) headingTitle = '어제';
+    else if (todayViewOffset === -2) headingTitle = '그저께';
+    else if (todayViewOffset < -2) {
+      const dt = parseDateKey(viewKey);
+      headingTitle = `${dt.getMonth() + 1}월 ${dt.getDate()}일`;
+    }
+
+    document.getElementById('todayHeadingTitle').textContent = headingTitle;
+    document.getElementById('todayDateLabel').textContent = formatKoreanDate(viewKey);
+    document.getElementById('btnTodayNext').disabled = todayViewOffset >= 0;
+    document.getElementById('btnTodayBackToNow').classList.toggle('hidden', todayViewOffset === 0);
+
     document.getElementById('todayStepsValue').textContent = formatNumber(steps);
     document.getElementById('goalStepsLabel').textContent = formatNumber(settings.circleSteps);
     document.getElementById('todayDistanceValue').textContent = `${dist.toFixed(2)} km`;
@@ -439,27 +516,28 @@
 
     const badge = getBadgeInfo(steps, false);
     const pill = document.getElementById('todayBadgePill');
-    pill.textContent = badge.label;
+    pill.innerHTML = `${getBadgeSvg(badge.type, 14)}<span>${badge.label}</span>`;
     pill.className = `badge-pill ${badge.cls}`;
 
     const circumference = 2 * Math.PI * 84;
     const offset = circumference * (1 - Math.min(1, steps / settings.circleSteps));
     const ring = document.getElementById('ringProgress');
     ring.style.strokeDashoffset = offset.toFixed(2);
-    ring.style.stroke = badge.color || 'var(--primary)';
+    ring.style.stroke = badge.color || 'var(--blue)';
 
-    // Today's sessions
-    const todaySessions = store.sessions.filter((s) => s.date === todayKey);
-    document.getElementById('todaySessionCount').textContent = `${todaySessions.length}건`;
+    // Day's sessions
+    document.getElementById('todaySessionHeading').textContent = `${headingTitle}의 산책 · 걷기 기록`;
+    const daySessions = store.sessions.filter((s) => s.date === viewKey);
+    document.getElementById('todaySessionCount').textContent = `${daySessions.length}건`;
     const listEl = document.getElementById('todaySessionList');
-    if (todaySessions.length === 0) {
-      listEl.innerHTML = `<div class="empty-state">오늘 기록된 산책 세션이 없습니다.<br/>상단 동기화(↻) 또는 산책 시작을 눌러보세요.</div>`;
+    if (daySessions.length === 0) {
+      listEl.innerHTML = `<div class="t3-empty">${headingTitle} 기록된 산책 세션이 없습니다.<br/>상단 동기화(↻) 또는 산책 시작을 눌러보세요.</div>`;
     } else {
-      listEl.innerHTML = todaySessions.map((s) => renderSessionRow(s)).join('');
+      listEl.innerHTML = daySessions.map((s) => renderSessionRow(s)).join('');
       bindSessionClicks(listEl);
     }
 
-    // Mini 7-day strip
+    // Mini 7-day strip (tapping jumps Today tab to that day!)
     const stripEl = document.getElementById('miniWeekStrip');
     const daysKor = ['일', '월', '화', '수', '목', '금', '토'];
     const today = new Date();
@@ -472,20 +550,17 @@
       const b = getBadgeInfo(dSteps, false);
       const shortK = dSteps >= 1000 ? `${(dSteps / 1000).toFixed(1)}k` : `${dSteps}`;
       html += `
-        <div class="mini-day ${i === 0 ? 'is-today' : ''}" data-date="${key}">
+        <div class="mini-day ${key === viewKey ? 'is-selected' : ''}" data-offset="${-i}">
           <span class="mini-dow">${daysKor[d.getDay()]}</span>
-          <span class="mini-mark ${b.txtCls}">${b.symbol}</span>
+          <span class="mini-mark">${getBadgeSvg(b.type, 20)}</span>
           <span class="mini-steps">${shortK}</span>
         </div>`;
     }
     stripEl.innerHTML = html;
     stripEl.querySelectorAll('.mini-day').forEach((el) => {
       el.addEventListener('click', () => {
-        selectedDate = el.dataset.date;
-        const dt = parseDateKey(selectedDate);
-        calYear = dt.getFullYear();
-        calMonth = dt.getMonth();
-        switchTab('calendar');
+        todayViewOffset = Number(el.dataset.offset);
+        renderToday();
       });
     });
   }
@@ -504,7 +579,7 @@
     const routeAction = hasRoute
       ? '<span class="text-link">지도 ›</span>'
       : s.consentRequired
-        ? `<button class="btn-chip btn-route-consent" data-id="${s.id}">경로 불러오기</button>`
+        ? `<button class="btn-chip-blue btn-route-consent" data-id="${s.id}">경로 불러오기</button>`
         : '<span class="muted-text">경로 없음</span>';
 
     return `
@@ -532,6 +607,7 @@
       row.addEventListener('click', () => {
         const s = store.sessions.find((x) => x.id === row.dataset.sessionId);
         if (s && s.route && s.route.length > 1) {
+          closeDayPopover();
           selectedRouteId = s.id;
           switchTab('map');
         } else if (s && s.consentRequired && isNative()) {
@@ -546,6 +622,8 @@
     const today = new Date();
     let items = [];
     let title = '';
+
+    document.getElementById('btnStatNext').disabled = statOffset >= 0;
 
     if (statPeriod === 'daily') {
       const count = 14;
@@ -574,7 +652,7 @@
       const weeks = 8;
       const endSunday = new Date(today);
       endSunday.setDate(today.getDate() + (6 - today.getDay()) + statOffset * 7 * weeks);
-      title = `최근 ${weeks}주 주간 통계`;
+      title = `주간 통계 (${formatShortDate(toDateKey(new Date(endSunday.getTime() - (weeks * 7 - 1) * 86400000)))} ~ ${formatShortDate(toDateKey(endSunday))})`;
       for (let w = weeks - 1; w >= 0; w--) {
         const wEnd = new Date(endSunday);
         wEnd.setDate(endSunday.getDate() - w * 7);
@@ -605,7 +683,9 @@
     } else {
       const months = 6;
       const baseMonth = today.getMonth() + statOffset * months;
-      title = `최근 ${months}개월 월간 통계`;
+      const firstDt = new Date(today.getFullYear(), baseMonth - (months - 1), 1);
+      const lastDt = new Date(today.getFullYear(), baseMonth, 1);
+      title = `${firstDt.getFullYear()}.${firstDt.getMonth() + 1} ~ ${lastDt.getFullYear()}.${lastDt.getMonth() + 1}`;
       for (let m = months - 1; m >= 0; m--) {
         const dt = new Date(today.getFullYear(), baseMonth - m, 1);
         const y = dt.getFullYear();
@@ -664,7 +744,7 @@
       items.map((it) => ({
         label: it.label,
         value: it.dist,
-        color: 'var(--accent)',
+        color: 'var(--blue)',
         tooltip: `${it.fullLabel} · ${it.dist.toFixed(2)} km`
       })),
       { unit: 'km', compact: true }
@@ -680,7 +760,7 @@
       if (st >= settings.circleSteps) {
         streak++;
       } else if (i === 0) {
-        // Today not yet finished; check starting from yesterday
+        // today in progress
       } else {
         break;
       }
@@ -691,8 +771,8 @@
 
   function renderBarChart(container, series, opts = {}) {
     const w = 360;
-    const h = opts.compact ? 145 : 205;
-    const padL = 34, padR = 8, padT = 16, padB = 26;
+    const h = opts.compact ? 140 : 198;
+    const padL = 34, padR = 8, padT = 14, padB = 24;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
 
@@ -704,23 +784,19 @@
 
     const n = series.length;
     const stepX = plotW / n;
-    const barW = Math.max(8, Math.min(28, stepX * 0.62));
-
+    const barW = Math.max(8, Math.min(28, stepX * 0.6));
     const yFor = (val) => padT + plotH - (val / maxVal) * plotH;
 
     let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="none">`;
 
-    // Horizontal grid
-    const ticks = [0, 0.5, 1];
-    ticks.forEach((t) => {
+    [0, 0.5, 1].forEach((t) => {
       const v = maxVal * t;
       const y = yFor(v);
       const lbl = opts.unit === 'km' ? v.toFixed(0) : (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : Math.round(v));
-      svg += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--border)" stroke-width="1" />`;
-      svg += `<text x="${padL - 5}" y="${y + 4}" text-anchor="end" font-size="9.5" fill="var(--text-muted)">${lbl}</text>`;
+      svg += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--line)" stroke-width="1" />`;
+      svg += `<text x="${padL - 5}" y="${y + 4}" text-anchor="end" font-size="9.5" fill="var(--muted)">${lbl}</text>`;
     });
 
-    // Goal dashed line (10,000)
     if (opts.goalLine && opts.goalLine <= maxVal) {
       const gy = yFor(opts.goalLine);
       svg += `<line x1="${padL}" y1="${gy}" x2="${w - padR}" y2="${gy}" stroke="var(--circle)" stroke-width="1.2" stroke-dasharray="4 3" />`;
@@ -736,9 +812,8 @@
       const barH = Math.max(2, (s.value / maxVal) * plotH);
       const y = padT + plotH - barH;
       svg += `<rect class="chart-bar" data-idx="${idx}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${s.color}" style="cursor:pointer" />`;
-      // Show every label if <= 8, or every 2nd label if 14
       if (n <= 8 || idx % 2 === 0 || idx === n - 1) {
-        svg += `<text x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">${s.label}</text>`;
+        svg += `<text x="${cx.toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${s.label}</text>`;
       }
     });
 
@@ -755,12 +830,15 @@
     });
   }
 
-  // ---------------- Render: CALENDAR ----------------
+  // ---------------- Render: CALENDAR (1-Page Fit + Crisp SVG Shapes + HaruTodo Popover) ----------------
   function renderCalendar() {
     document.getElementById('calMonthTitle').textContent = `${calYear}년 ${calMonth + 1}월`;
     const firstDow = new Date(calYear, calMonth, 1).getDay();
     const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
     const todayKey = toDateKey(new Date());
+
+    const totalCells = firstDow + daysInMonth;
+    const rows = Math.ceil(totalCells / 7);
 
     let cCircle = 0, cTriangle = 0, cX = 0;
     let html = '';
@@ -787,9 +865,14 @@
       html += `
         <button class="cal-cell ${isToday ? 'is-today' : ''} ${isSelected ? 'selected' : ''} ${isFuture ? 'future' : ''}" data-date="${key}">
           <span class="cal-day-num">${day}</span>
-          <span class="cal-day-badge ${badge.txtCls}">${badge.symbol}</span>
+          <span class="cal-day-shape">${getBadgeSvg(badge.type, 24)}</span>
           <span class="cal-day-steps">${shortSteps}</span>
         </button>`;
+    }
+
+    const trailing = rows * 7 - totalCells;
+    for (let i = 0; i < trailing; i++) {
+      html += `<div class="cal-cell empty"></div>`;
     }
 
     document.getElementById('calCountCircle').textContent = `${cCircle}일`;
@@ -797,53 +880,134 @@
     document.getElementById('calCountX').textContent = `${cX}일`;
 
     const grid = document.getElementById('calendarGrid');
+    grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
     grid.innerHTML = html;
+
     grid.querySelectorAll('.cal-cell[data-date]').forEach((cell) => {
       cell.addEventListener('click', () => {
         selectedDate = cell.dataset.date;
-        renderCalendar();
+        grid.querySelectorAll('.cal-cell.selected').forEach((c) => c.classList.remove('selected'));
+        cell.classList.add('selected');
+        openDayPopover(selectedDate);
       });
     });
-
-    renderCalendarDetail(selectedDate);
   }
 
-  function renderCalendarDetail(key) {
-    document.getElementById('calDetailDate').textContent = formatKoreanDate(key);
+  function openDayPopover(key) {
     const rec = store.days[key] || { steps: 0, distanceKm: 0, durationMin: 0, memo: '' };
     const steps = Number(rec.steps || 0);
     const dist = rec.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(steps);
     const dur = rec.durationMin || Math.round(steps / 105);
-    const badge = getBadgeInfo(steps, key > toDateKey(new Date()));
+    const isFuture = key > toDateKey(new Date());
+    const badge = getBadgeInfo(steps, isFuture);
     const daySessions = store.sessions.filter((s) => s.date === key);
+
+    document.getElementById('dayPopDate').textContent = formatKoreanDate(key);
+    document.getElementById('dayPopSubtitle').textContent = isFuture ? '예정된 날짜' : badge.label;
+    document.getElementById('dayPopBadgeIco').innerHTML = getBadgeSvg(badge.type, 22) || '📅';
 
     let html = `
       <div class="cal-detail-stats">
         <div class="cal-detail-box"><span>걸음수</span><strong>${formatNumber(steps)}</strong></div>
-        <div class="cal-detail-box"><span>거리</span><strong>${dist.toFixed(2)} km</strong></div>
-        <div class="cal-detail-box"><span>달성</span><strong class="${badge.txtCls}">${badge.symbol || '-'}</strong></div>
+        <div class="cal-detail-box"><span>이동 거리</span><strong>${dist.toFixed(2)} km</strong></div>
+        <div class="cal-detail-box"><span>산책 시간</span><strong>${dur}분</strong></div>
       </div>`;
 
     if (rec.memo) {
-      html += `<div class="muted-text">📝 ${escapeHtml(rec.memo)}</div>`;
+      html += `<div class="day-pop-memo">📝 ${escapeHtml(rec.memo)}</div>`;
     }
     if (daySessions.length > 0) {
-      html += daySessions.map((s) => renderSessionRow(s)).join('');
+      html += `<div class="session-list">${daySessions.map((s) => renderSessionRow(s)).join('')}</div>`;
+    } else if (!isFuture) {
+      html += `<div class="muted-text" style="text-align:center;padding:4px 0;">이 날 저장된 GPS 산책 세션이 없습니다.</div>`;
     }
-    const body = document.getElementById('calDetailBody');
+
+    const body = document.getElementById('dayPopBody');
     body.innerHTML = html;
     bindSessionClicks(body);
+
+    // Disable "이 날 상세 보기" for future dates
+    document.getElementById('btnDayPopOpenToday').classList.toggle('hidden', isFuture);
+    document.getElementById('dayPopoverBack').classList.remove('hidden');
   }
 
-  // ---------------- Render: MAP ----------------
+  function closeDayPopover() {
+    document.getElementById('dayPopoverBack').classList.add('hidden');
+  }
+
+  // ---------------- Render: MAP & CURRENT LOCATION ----------------
   function initMapIfNeeded() {
     if (map || typeof L === 'undefined') return;
-    map = L.map('walkMap', { zoomControl: true }).setView([37.5665, 126.9780], 13);
+    map = L.map('walkMap', { zoomControl: true }).setView([37.5665, 126.9780], 14);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap'
     }).addTo(map);
     routeLayerGroup = L.layerGroup().addTo(map);
+    userLocLayer = L.layerGroup().addTo(map);
+  }
+
+  function updateUserLocationMarker(lat, lng, accuracy, shouldPan) {
+    lastKnownUserLoc = [lat, lng, accuracy || 20];
+    if (!map || !userLocLayer) return;
+    userLocLayer.clearLayers();
+
+    if (accuracy && accuracy < 300) {
+      L.circle([lat, lng], {
+        radius: accuracy,
+        color: '#2d7ff9',
+        fillColor: '#2d7ff9',
+        fillOpacity: 0.12,
+        weight: 1
+      }).addTo(userLocLayer);
+    }
+
+    const myIcon = L.divIcon({
+      className: 'my-loc-icon',
+      html: `<div class="my-loc-wrap"><div class="my-loc-pulse"></div><div class="my-loc-dot"></div></div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11]
+    });
+    L.marker([lat, lng], { icon: myIcon, zIndexOffset: 900 }).addTo(userLocLayer);
+
+    if (shouldPan) {
+      map.setView([lat, lng], 16, { animate: true });
+      if (!selectedRouteId) {
+        document.getElementById('mapSelectedInfo').innerHTML =
+          `📍 <strong>현재 위치 표시됨</strong> (정확도 ±${Math.round(accuracy || 15)}m)`;
+      }
+    }
+  }
+
+  function locateUser(forcePan = false) {
+    initMapIfNeeded();
+    if (lastKnownUserLoc && forcePan) {
+      updateUserLocationMarker(lastKnownUserLoc[0], lastKnownUserLoc[1], lastKnownUserLoc[2], true);
+    }
+
+    if (!navigator.geolocation) {
+      if (forcePan) showToast('이 기기에서 위치 정보를 지원하지 않습니다.');
+      return;
+    }
+
+    if (forcePan) {
+      document.getElementById('mapSelectedInfo').textContent = '현재 위치를 찾는 중...';
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const shouldPan = forcePan || !selectedRouteId;
+        updateUserLocationMarker(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, shouldPan);
+      },
+      (err) => {
+        if (forcePan) {
+          showToast('위치 권한을 허용하거나 휴대폰 GPS를 켜주세요.');
+          document.getElementById('mapSelectedInfo').textContent =
+            '위치 권한이 필요합니다. 휴대폰 설정 → 앱 → 산책로그 → 위치 권한을 허용해주세요.';
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
   }
 
   function renderMapTab() {
@@ -855,7 +1019,7 @@
 
     const listEl = document.getElementById('routeList');
     if (routeSessions.length === 0) {
-      listEl.innerHTML = `<div class="empty-state">표시할 GPS 경로가 없습니다.<br/>삼성 건강에서 GPS 켜고 걷기를 기록하거나, 앱의 <strong>산책 시작</strong> / <strong>GPX 불러오기</strong>를 사용해보세요.</div>`;
+      listEl.innerHTML = `<div class="t3-empty">표시할 GPS 경로가 없습니다.<br/>삼성 건강에서 GPS 켜고 걷기를 기록하거나, <strong>실시간 산책 시작</strong>을 사용해보세요.</div>`;
     } else {
       listEl.innerHTML = routeSessions.map((s) => renderSessionRow(s)).join('');
       bindSessionClicks(listEl);
@@ -863,9 +1027,9 @@
 
     if (selectedRouteId) {
       selectRouteOnMap(selectedRouteId);
+      locateUser(false); // also show blue current-location dot
     } else {
-      const firstWithRoute = store.sessions.find((s) => s.route && s.route.length > 1);
-      if (firstWithRoute) selectRouteOnMap(firstWithRoute.id);
+      locateUser(true); // focus on current location first!
     }
   }
 
@@ -879,17 +1043,17 @@
     routeLayerGroup.clearLayers();
 
     const latlngs = s.route.map((pt) => [pt[0], pt[1]]);
-    const poly = L.polyline(latlngs, { color: '#10b981', weight: 5, opacity: 0.9 }).addTo(routeLayerGroup);
+    const poly = L.polyline(latlngs, { color: '#18a957', weight: 5, opacity: 0.92 }).addTo(routeLayerGroup);
 
     const startIcon = L.divIcon({
       className: 'custom-pin',
-      html: `<div style="background:#10b981;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">출</div>`,
+      html: `<div style="background:#18a957;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">출</div>`,
       iconSize: [24, 24],
       iconAnchor: [12, 12]
     });
     const endIcon = L.divIcon({
       className: 'custom-pin',
-      html: `<div style="background:#ef4444;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">도</div>`,
+      html: `<div style="background:#e5484d;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">도</div>`,
       iconSize: [24, 24],
       iconAnchor: [12, 12]
     });
@@ -932,7 +1096,7 @@
     if (isNative() && window.WalkLogNative.startLiveTracking) {
       try {
         window.WalkLogNative.startLiveTracking();
-      } catch (e) {
+      } catch {
         startBrowserGeoWatch();
       }
     } else {
@@ -948,6 +1112,7 @@
     liveWalk.geoWatchId = navigator.geolocation.watchPosition(
       (pos) => {
         if (!liveWalk.active || liveWalk.paused) return;
+        updateUserLocationMarker(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, false);
         handleNewGpsPoint(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
       },
       (err) => {
@@ -958,11 +1123,11 @@
   }
 
   function handleNewGpsPoint(lat, lng, accuracy) {
-    if (accuracy && accuracy > 60) return; // ignore very noisy points
+    if (accuracy && accuracy > 60) return;
     const prev = liveWalk.points[liveWalk.points.length - 1];
     if (prev) {
       const d = haversineMeters(prev.lat, prev.lng, lat, lng);
-      if (d < 3) return; // jitter filter
+      if (d < 3) return;
       liveWalk.distanceM += d;
       if (!isNative()) {
         liveWalk.steps = Math.round(liveWalk.distanceM / STRIDE_METERS);
@@ -976,7 +1141,7 @@
       const latlngs = liveWalk.points.map((p) => [p.lat, p.lng]);
       if (!livePolyline) {
         routeLayerGroup.clearLayers();
-        livePolyline = L.polyline(latlngs, { color: '#6366f1', weight: 5 }).addTo(routeLayerGroup);
+        livePolyline = L.polyline(latlngs, { color: '#2d7ff9', weight: 5 }).addTo(routeLayerGroup);
       } else {
         livePolyline.setLatLngs(latlngs);
       }
@@ -1025,12 +1190,13 @@
     });
 
     const curDay = store.days[todayKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '' };
+    const newSteps = (curDay.steps || 0) + steps;
     store.days[todayKey] = {
       ...curDay,
-      steps: Math.max(curDay.steps || 0, (curDay.steps || 0) + steps),
+      steps: newSteps,
       distanceKm: Number(((curDay.distanceKm || 0) + distKm).toFixed(2)),
       durationMin: (curDay.durationMin || 0) + durMin,
-      calories: estimateCalories((curDay.steps || 0) + steps),
+      calories: estimateCalories(newSteps),
       source: curDay.source || 'gps'
     };
 
@@ -1042,6 +1208,7 @@
     document.getElementById('liveFloatingPill').classList.add('hidden');
     showToast(`산책 기록 저장 완료! (${distKm} km, ${formatNumber(steps)}보)`);
     selectedRouteId = sessionId;
+    todayViewOffset = 0;
     renderAll();
   }
 
@@ -1082,9 +1249,10 @@
         });
         saveStore();
         selectedRouteId = id;
-        renderMapTab();
+        document.getElementById('settingsModal').classList.add('hidden');
+        switchTab('map');
         showToast(`GPX 경로(${(distM / 1000).toFixed(2)}km)를 불러왔습니다!`);
-      } catch (e) {
+      } catch {
         showToast('GPX 파싱 오류');
       }
     };
@@ -1094,6 +1262,7 @@
   // ---------------- Navigation & Modals ----------------
   function switchTab(tabName) {
     currentTab = tabName;
+    document.body.setAttribute('data-view', tabName);
     document.querySelectorAll('.tab-view').forEach((v) => v.classList.remove('active'));
     document.getElementById(`tab-${tabName}`).classList.add('active');
     document.querySelectorAll('.nav-item').forEach((b) => {
@@ -1106,7 +1275,7 @@
   }
 
   function openManualModal(dateKey) {
-    const key = dateKey || toDateKey(new Date());
+    const key = dateKey || getOffsetDateKey(todayViewOffset);
     const rec = store.days[key] || {};
     document.getElementById('inputDate').value = key;
     document.getElementById('inputSteps').value = rec.steps || '';
@@ -1129,6 +1298,27 @@
     if (currentTab === 'map') renderMapTab();
   }
 
+  // ---------------- Step Helpers for Swipe & Buttons ----------------
+  function stepToday(delta) {
+    if (todayViewOffset + delta > 0) return;
+    todayViewOffset += delta;
+    renderToday();
+  }
+
+  function stepStat(delta) {
+    if (statOffset + delta > 0) return;
+    statOffset += delta;
+    document.getElementById('chartTooltip').classList.add('hidden');
+    renderStats();
+  }
+
+  function stepCalendarMonth(delta) {
+    calMonth += delta;
+    if (calMonth < 0) { calMonth = 11; calYear--; }
+    if (calMonth > 11) { calMonth = 0; calYear++; }
+    renderCalendar();
+  }
+
   // ---------------- Event Wiring ----------------
   function bindEvents() {
     document.querySelectorAll('.nav-item').forEach((btn) => {
@@ -1138,11 +1328,10 @@
     document.getElementById('btnSync').addEventListener('click', triggerNativeSync);
 
     document.getElementById('btnTheme').addEventListener('click', () => {
-      const cur = document.documentElement.getAttribute('data-theme');
-      settings.theme = cur === 'dark' ? 'light' : 'dark';
+      settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
       saveSettings();
       applyTheme();
-      showToast(settings.theme === 'dark' ? '저녁 다크 모드 적용' : '라이트 모드 적용');
+      showToast(settings.theme === 'dark' ? '다크 모드 적용' : '라이트 모드 적용');
     });
 
     document.getElementById('btnSettings').addEventListener('click', () => {
@@ -1158,9 +1347,21 @@
       });
     });
 
+    // Today navigation & swipe
+    document.getElementById('btnTodayPrev').addEventListener('click', () => stepToday(-1));
+    document.getElementById('btnTodayNext').addEventListener('click', () => stepToday(1));
+    document.getElementById('btnTodayBackToNow').addEventListener('click', () => {
+      todayViewOffset = 0;
+      renderToday();
+    });
+    attachHorizontalSwipe(
+      document.getElementById('tab-today'),
+      () => stepToday(1),  // swipe left -> next day (toward today)
+      () => stepToday(-1)  // swipe right -> previous day (yesterday, etc.)
+    );
+
     document.getElementById('btnGoCalendar').addEventListener('click', () => switchTab('calendar'));
-    document.getElementById('btnManualAdd').addEventListener('click', () => openManualModal(toDateKey(new Date())));
-    document.getElementById('btnCalEditDay').addEventListener('click', () => openManualModal(selectedDate));
+    document.getElementById('btnManualAdd').addEventListener('click', () => openManualModal(getOffsetDateKey(todayViewOffset)));
 
     document.getElementById('manualForm').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1185,7 +1386,7 @@
       showToast('산책 기록이 저장되었습니다.');
     });
 
-    // Stats controls
+    // Stats controls & swipe
     document.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
@@ -1196,19 +1397,55 @@
         renderStats();
       });
     });
-    document.getElementById('btnStatPrev').addEventListener('click', () => { statOffset--; renderStats(); });
-    document.getElementById('btnStatNext').addEventListener('click', () => { if (statOffset < 0) { statOffset++; renderStats(); } });
+    document.getElementById('btnStatPrev').addEventListener('click', () => stepStat(-1));
+    document.getElementById('btnStatNext').addEventListener('click', () => stepStat(1));
+    attachHorizontalSwipe(
+      document.getElementById('statsSwipeArea'),
+      () => stepStat(1),   // swipe left -> newer period
+      () => stepStat(-1)   // swipe right -> older period
+    );
 
-    // Calendar controls
-    document.getElementById('btnCalPrev').addEventListener('click', () => {
-      calMonth--;
-      if (calMonth < 0) { calMonth = 11; calYear--; }
+    // Calendar controls & swipe
+    document.getElementById('btnCalPrev').addEventListener('click', () => stepCalendarMonth(-1));
+    document.getElementById('btnCalNext').addEventListener('click', () => stepCalendarMonth(1));
+    document.getElementById('btnCalToday').addEventListener('click', () => {
+      const now = new Date();
+      calYear = now.getFullYear();
+      calMonth = now.getMonth();
+      selectedDate = toDateKey(now);
       renderCalendar();
     });
-    document.getElementById('btnCalNext').addEventListener('click', () => {
-      calMonth++;
-      if (calMonth > 11) { calMonth = 0; calYear++; }
-      renderCalendar();
+    attachHorizontalSwipe(
+      document.getElementById('calendarSwipeArea'),
+      () => stepCalendarMonth(1),   // swipe left -> next month
+      () => stepCalendarMonth(-1)   // swipe right -> previous month
+    );
+
+    // Day Popover
+    document.getElementById('btnCloseDayPop').addEventListener('click', closeDayPopover);
+    document.getElementById('dayPopoverBack').addEventListener('click', (e) => {
+      if (e.target.id === 'dayPopoverBack') closeDayPopover();
+    });
+    document.getElementById('btnDayPopEdit').addEventListener('click', () => {
+      closeDayPopover();
+      openManualModal(selectedDate);
+    });
+    document.getElementById('btnDayPopOpenToday').addEventListener('click', () => {
+      closeDayPopover();
+      const todayMidnight = parseDateKey(toDateKey(new Date()));
+      const targetMidnight = parseDateKey(selectedDate);
+      const diffDays = Math.round((targetMidnight - todayMidnight) / 86400000);
+      if (diffDays <= 0) {
+        todayViewOffset = diffDays;
+        switchTab('today');
+      }
+    });
+
+    // Map locate me
+    document.getElementById('btnLocateMe').addEventListener('click', () => {
+      selectedRouteId = null;
+      if (routeLayerGroup) routeLayerGroup.clearLayers();
+      locateUser(true);
     });
 
     // Live walk controls
@@ -1228,7 +1465,7 @@
       document.getElementById('liveFloatingPill').classList.add('hidden');
     });
 
-    // GPX import
+    // GPX import (now cleanly inside Settings)
     document.getElementById('gpxFileInput').addEventListener('change', (e) => {
       if (e.target.files[0]) handleGpxImport(e.target.files[0]);
       e.target.value = '';
@@ -1303,8 +1540,8 @@
   // ---------------- Boot ----------------
   function init() {
     applyTheme();
+    initStaticBadgeIcons();
     bindEvents();
-    // On first visit in web browser with empty data, load demo so it's immediately visual
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {
       loadDemoData();
     }
