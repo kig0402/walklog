@@ -1408,6 +1408,32 @@
       `<strong>${escapeHtml(s.title)}</strong> · ${s.date} · ${(s.distanceKm || 0).toFixed(2)} km · ${s.durationMin || 0}분 (${latlngs.length} GPS 포인트)`;
   }
 
+  function setMapFullscreen(enabled) {
+    const card = document.getElementById('mapCard');
+    const btn = document.getElementById('btnToggleMapFullscreen');
+    if (!card || !btn) return;
+    const isFs = !!enabled;
+    card.classList.toggle('map-fullscreen', isFs);
+    document.body.classList.toggle('map-fs-open', isFs);
+    const label = btn.querySelector('.map-fs-label');
+    if (label) label.textContent = isFs ? '축소' : '확대';
+    btn.setAttribute('aria-label', isFs ? '지도 전체화면 닫기' : '지도 전체화면 확대');
+    btn.setAttribute('title', isFs ? '전체화면 닫기' : '전체화면 확대');
+
+    if (map) {
+      map.invalidateSize({ animate: false });
+      setTimeout(() => {
+        if (map) map.invalidateSize({ animate: false });
+      }, 180);
+    }
+  }
+
+  function toggleMapFullscreen() {
+    const card = document.getElementById('mapCard');
+    if (!card) return;
+    setMapFullscreen(!card.classList.contains('map-fullscreen'));
+  }
+
   // ---------------- Live GPS Walk Tracker ----------------
   function startLiveWalk() {
     liveWalk = {
@@ -1609,6 +1635,7 @@
 
   // ---------------- Navigation & Modals ----------------
   function switchTab(tabName) {
+    if (tabName !== 'map') setMapFullscreen(false);
     currentTab = tabName;
     document.body.setAttribute('data-view', tabName);
     document.querySelectorAll('.tab-view').forEach((v) => v.classList.remove('active'));
@@ -1818,11 +1845,28 @@
       }
     });
 
-    // Map locate me
+    // Map locate me & fullscreen toggle
     document.getElementById('btnLocateMe').addEventListener('click', () => {
       selectedRouteId = null;
       if (routeLayerGroup) routeLayerGroup.clearLayers();
       locateUser(true);
+    });
+
+    const btnMapFs = document.getElementById('btnToggleMapFullscreen');
+    if (btnMapFs) {
+      btnMapFs.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleMapFullscreen();
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const card = document.getElementById('mapCard');
+        if (card && card.classList.contains('map-fullscreen')) {
+          setMapFullscreen(false);
+        }
+      }
     });
 
     // Live walk controls
