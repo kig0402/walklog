@@ -11,8 +11,18 @@ android {
         applicationId = "com.walklog.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 9
+        versionName = "1.0.8"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("walklog-debug.p12")
+            storeType = "PKCS12"
+            storePassword = "walklog123"
+            keyAlias = "walklogdebug"
+            keyPassword = "walklog123"
+        }
     }
 
     buildTypes {
