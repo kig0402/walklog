@@ -233,28 +233,121 @@
     });
   }
 
-  // ---------------- Touch Swipe Helper ----------------
-  function attachHorizontalSwipe(el, onSwipeLeft, onSwipeRight) {
+  // ---------------- Smooth Finger-Following Swipe Helper ----------------
+  function animateSlideTransition(el, dir, updateFn) {
+    if (!el) { updateFn(); return; }
+    // dir = -1 (going forward/next, slide left) or +1 (going back/prev, slide right)
+    const outX = dir < 0 ? '-28%' : '28%';
+    const inX = dir < 0 ? '28%' : '-28%';
+    el.style.transition = 'transform 130ms cubic-bezier(0.4, 0, 1, 1), opacity 130ms ease';
+    el.style.transform = `translate3d(${outX}, 0, 0)`;
+    el.style.opacity = '0.15';
+
+    setTimeout(() => {
+      updateFn();
+      el.style.transition = 'none';
+      el.style.transform = `translate3d(${inX}, 0, 0)`;
+      el.style.opacity = '0.2';
+      void el.offsetWidth;
+      requestAnimationFrame(() => {
+        el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+        el.style.transform = 'translate3d(0, 0, 0)';
+        el.style.opacity = '1';
+      });
+    }, 125);
+  }
+
+  function attachHorizontalSwipe(el, onSwipeLeft, onSwipeRight, opts = {}) {
     if (!el) return;
-    let startX = 0, startY = 0, tracking = false;
+    const canLeft = opts.canSwipeLeft || (() => true);
+    const canRight = opts.canSwipeRight || (() => true);
+    let startX = 0, startY = 0, startTs = 0, lastDx = 0;
+    let lock = null; // null | 'h' | 'v'
+    let animating = false;
+
+    const resetTransform = (animate = true) => {
+      el.style.transition = animate
+        ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease'
+        : 'none';
+      el.style.transform = 'translate3d(0, 0, 0)';
+      el.style.opacity = '1';
+    };
+
     el.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
+      if (animating || e.touches.length !== 1) return;
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
-      tracking = true;
+      startTs = Date.now();
+      lastDx = 0;
+      lock = null;
+      el.style.transition = 'none';
     }, { passive: true });
 
-    el.addEventListener('touchend', (e) => {
-      if (!tracking || e.changedTouches.length !== 1) return;
-      tracking = false;
-      const dx = e.changedTouches[0].clientX - startX;
-      const dy = e.changedTouches[0].clientY - startY;
-      // Require clearly horizontal swipe >= 48px
-      if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.35) {
-        if (dx < 0) onSwipeLeft();
-        else onSwipeRight();
+    el.addEventListener('touchmove', (e) => {
+      if (animating || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+
+      if (lock === null) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        lock = Math.abs(dx) > Math.abs(dy) * 1.1 ? 'h' : 'v';
       }
+      if (lock !== 'h') return;
+
+      const allowed = dx < 0 ? canLeft() : canRight();
+      const visualDx = allowed ? dx : dx * 0.25; // smooth rubber-band resistance at boundary
+      lastDx = dx;
+      const w = el.clientWidth || 360;
+      const fade = allowed ? Math.max(0.55, 1 - Math.abs(visualDx) / (w * 1.6)) : 1;
+      el.style.transform = `translate3d(${visualDx.toFixed(1)}px, 0, 0)`;
+      el.style.opacity = fade.toFixed(3);
     }, { passive: true });
+
+    const finishTouch = () => {
+      if (animating || lock !== 'h') {
+        lock = null;
+        return;
+      }
+      lock = null;
+      const dx = lastDx;
+      const dt = Math.max(1, Date.now() - startTs);
+      const velocity = Math.abs(dx) / dt;
+      const w = el.clientWidth || 360;
+      const passed = Math.abs(dx) >= Math.min(64, w * 0.18) || (velocity > 0.42 && Math.abs(dx) >= 24);
+      const goingLeft = dx < 0;
+      const allowed = goingLeft ? canLeft() : canRight();
+
+      if (!passed || !allowed) {
+        resetTransform(true);
+        return;
+      }
+
+      animating = true;
+      const outX = goingLeft ? -w * 0.85 : w * 0.85;
+      const inX = goingLeft ? w * 0.45 : -w * 0.45;
+      el.style.transition = 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease';
+      el.style.transform = `translate3d(${outX.toFixed(0)}px, 0, 0)`;
+      el.style.opacity = '0';
+
+      setTimeout(() => {
+        if (goingLeft) onSwipeLeft();
+        else onSwipeRight();
+
+        el.style.transition = 'none';
+        el.style.transform = `translate3d(${inX.toFixed(0)}px, 0, 0)`;
+        el.style.opacity = '0.15';
+        void el.offsetWidth;
+        requestAnimationFrame(() => {
+          el.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease';
+          el.style.transform = 'translate3d(0, 0, 0)';
+          el.style.opacity = '1';
+          setTimeout(() => { animating = false; }, 250);
+        });
+      }, 145);
+    };
+
+    el.addEventListener('touchend', finishTouch, { passive: true });
+    el.addEventListener('touchcancel', () => { lock = null; resetTransform(true); }, { passive: true });
   }
 
   let toastTimer = null;
@@ -1830,17 +1923,26 @@
       });
     });
 
-    // Today navigation & swipe
-    document.getElementById('btnTodayPrev').addEventListener('click', () => stepToday(-1));
-    document.getElementById('btnTodayNext').addEventListener('click', () => stepToday(1));
+    // Today navigation & smooth finger-following swipe
+    document.getElementById('btnTodayPrev').addEventListener('click', () => {
+      animateSlideTransition(document.getElementById('todaySwipeArea'), 1, () => stepToday(-1));
+    });
+    document.getElementById('btnTodayNext').addEventListener('click', () => {
+      if (todayViewOffset >= 0) return;
+      animateSlideTransition(document.getElementById('todaySwipeArea'), -1, () => stepToday(1));
+    });
     document.getElementById('btnTodayBackToNow').addEventListener('click', () => {
-      todayViewOffset = 0;
-      renderToday();
+      if (todayViewOffset === 0) return;
+      animateSlideTransition(document.getElementById('todaySwipeArea'), -1, () => {
+        todayViewOffset = 0;
+        renderToday();
+      });
     });
     attachHorizontalSwipe(
-      document.getElementById('tab-today'),
-      () => stepToday(1),  // swipe left -> next day (toward today)
-      () => stepToday(-1)  // swipe right -> previous day (yesterday, etc.)
+      document.getElementById('todaySwipeArea'),
+      () => stepToday(1),   // swipe left -> next day (toward today)
+      () => stepToday(-1),  // swipe right -> previous day (yesterday, etc.)
+      { canSwipeLeft: () => todayViewOffset < 0, canSwipeRight: () => true }
     );
 
     document.getElementById('btnGoCalendar').addEventListener('click', () => switchTab('calendar'));
@@ -1880,12 +1982,18 @@
         renderStats();
       });
     });
-    document.getElementById('btnStatPrev').addEventListener('click', () => stepStat(-1));
-    document.getElementById('btnStatNext').addEventListener('click', () => stepStat(1));
+    document.getElementById('btnStatPrev').addEventListener('click', () => {
+      animateSlideTransition(document.getElementById('statsSwipeArea'), 1, () => stepStat(-1));
+    });
+    document.getElementById('btnStatNext').addEventListener('click', () => {
+      if (statOffset >= 0) return;
+      animateSlideTransition(document.getElementById('statsSwipeArea'), -1, () => stepStat(1));
+    });
     attachHorizontalSwipe(
       document.getElementById('statsSwipeArea'),
       () => stepStat(1),   // swipe left -> newer period
-      () => stepStat(-1)   // swipe right -> older period
+      () => stepStat(-1),  // swipe right -> older period
+      { canSwipeLeft: () => statOffset < 0, canSwipeRight: () => true }
     );
 
     // Calendar controls, mode toggle & swipe
@@ -1897,8 +2005,12 @@
         renderCalendar();
       });
     });
-    document.getElementById('btnCalPrev').addEventListener('click', () => stepCalendarMonth(-1));
-    document.getElementById('btnCalNext').addEventListener('click', () => stepCalendarMonth(1));
+    document.getElementById('btnCalPrev').addEventListener('click', () => {
+      animateSlideTransition(document.getElementById('calendarSwipeArea'), 1, () => stepCalendarMonth(-1));
+    });
+    document.getElementById('btnCalNext').addEventListener('click', () => {
+      animateSlideTransition(document.getElementById('calendarSwipeArea'), -1, () => stepCalendarMonth(1));
+    });
     attachHorizontalSwipe(
       document.getElementById('calendarSwipeArea'),
       () => stepCalendarMonth(1),   // swipe left -> next month

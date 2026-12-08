@@ -192,6 +192,7 @@ button { font: inherit; cursor: pointer; }
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px 16px calc(var(--nav-h) + 22px + var(--safe-bottom));
 }
 
