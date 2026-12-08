@@ -1046,9 +1046,9 @@
   }
 
   function renderBarChart(container, series, opts = {}) {
-    const w = 360;
-    const h = opts.compact ? 140 : 198;
-    const padL = 34, padR = 8, padT = 14, padB = 24;
+    const w = Math.max(300, Math.round(container.clientWidth || 340));
+    const h = opts.compact ? 156 : 216;
+    const padL = 40, padR = 8, padT = 16, padB = 28;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
 
@@ -1063,23 +1063,23 @@
     const barW = Math.max(8, Math.min(28, stepX * 0.6));
     const yFor = (val) => padT + plotH - (val / maxVal) * plotH;
 
-    let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="none">`;
+    let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%">`;
 
     [0, 0.5, 1].forEach((t) => {
       const v = maxVal * t;
       const y = yFor(v);
       const lbl = opts.unit === 'km' ? v.toFixed(0) : (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : Math.round(v));
       svg += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--line)" stroke-width="1" />`;
-      svg += `<text x="${padL - 5}" y="${y + 4}" text-anchor="end" font-size="9.5" fill="var(--muted)">${lbl}</text>`;
+      svg += `<text x="${padL - 6}" y="${y + 4.5}" text-anchor="end" font-size="12" font-weight="650" fill="var(--muted)">${lbl}</text>`;
     });
 
     if (opts.goalLine && opts.goalLine <= maxVal) {
       const gy = yFor(opts.goalLine);
-      svg += `<line x1="${padL}" y1="${gy}" x2="${w - padR}" y2="${gy}" stroke="var(--circle)" stroke-width="1.2" stroke-dasharray="4 3" />`;
+      svg += `<line x1="${padL}" y1="${gy}" x2="${w - padR}" y2="${gy}" stroke="var(--circle)" stroke-width="1.3" stroke-dasharray="4 3" />`;
     }
     if (opts.midLine && opts.midLine <= maxVal) {
       const my = yFor(opts.midLine);
-      svg += `<line x1="${padL}" y1="${my}" x2="${w - padR}" y2="${my}" stroke="var(--triangle)" stroke-width="1" stroke-dasharray="3 3" opacity="0.7" />`;
+      svg += `<line x1="${padL}" y1="${my}" x2="${w - padR}" y2="${my}" stroke="var(--triangle)" stroke-width="1.1" stroke-dasharray="3 3" opacity="0.7" />`;
     }
 
     series.forEach((s, idx) => {
@@ -1090,7 +1090,7 @@
       const y = padT + plotH - barH;
       svg += `<rect class="chart-bar" data-idx="${idx}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${s.color}" style="cursor:pointer" />`;
       if (n <= 8 || idx % 2 === 0 || idx === n - 1) {
-        svg += `<text x="${cx.toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${s.label}</text>`;
+        svg += `<text x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="11.5" font-weight="650" fill="var(--muted)">${s.label}</text>`;
       }
     });
 

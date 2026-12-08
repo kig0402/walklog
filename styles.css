@@ -678,8 +678,8 @@ body[data-view="calendar"] .hc-banner {
   margin-bottom: 8px;
 }
 
-.chart-wrap { width: 100%; height: 205px; overflow: hidden; }
-.chart-wrap-sm { height: 145px; }
+.chart-wrap { width: 100%; height: 218px; overflow: hidden; }
+.chart-wrap-sm { height: 158px; }
 
 .streak-pill {
   padding: 4px 10px;
