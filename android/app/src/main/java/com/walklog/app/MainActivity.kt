@@ -84,7 +84,8 @@ class MainActivity : AppCompatActivity() {
         HealthPermission.getReadPermission(StepsRecord::class),
         HealthPermission.getReadPermission(DistanceRecord::class),
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
-        HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
+        HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
+        "android.permission.health.READ_EXERCISE_ROUTES"
     )
 
     private val healthPermissionLauncher = registerForActivityResult(
@@ -474,6 +475,38 @@ class MainActivity : AppCompatActivity() {
                         )
                         sessSteps = sAgg[StepsRecord.COUNT_TOTAL] ?: 0L
                         sessDistKm = (sAgg[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0) / 1000.0
+
+                        // Samsung Health often writes StepsRecord in hourly buckets extending past rec.endTime,
+                        // causing strict between(start, end) aggregation to undercount workout steps.
+                        val minPlausibleSteps = if (sessDistKm >= 0.2) (sessDistKm * 900.0).toLong() else 0L
+                        if (sessSteps < minPlausibleSteps) {
+                            val padStart = rec.startTime.minusSeconds(3600)
+                            val padEnd = rec.endTime.plusSeconds(3600)
+                            val rawSteps = client.readRecords(
+                                ReadRecordsRequest(
+                                    recordType = StepsRecord::class,
+                                    timeRangeFilter = TimeRangeFilter.between(padStart, padEnd)
+                                )
+                            )
+                            var prorated = 0.0
+                            val sStartMs = rec.startTime.toEpochMilli()
+                            val sEndMs = rec.endTime.toEpochMilli()
+                            for (sr in rawSteps.records) {
+                                val rStart = sr.startTime.toEpochMilli()
+                                val rEnd = sr.endTime.toEpochMilli()
+                                val ovStart = maxOf(sStartMs, rStart)
+                                val ovEnd = minOf(sEndMs, rEnd)
+                                if (ovEnd > ovStart && rEnd > rStart) {
+                                    val ratio = (ovEnd - ovStart).toDouble() / (rEnd - rStart).toDouble()
+                                    prorated += sr.count * ratio
+                                }
+                            }
+                            val proratedLong = prorated.toLong()
+                            if (proratedLong > sessSteps) sessSteps = proratedLong
+                            if (sessSteps < minPlausibleSteps) {
+                                sessSteps = kotlin.math.round((sessDistKm * 1000.0) / 0.70).toLong()
+                            }
+                        }
                     } catch (_: Exception) {
                     }
 

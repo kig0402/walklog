@@ -473,14 +473,21 @@
           ? incomingRoute
           : (prev && Array.isArray(prev.route) && prev.route.length > 1 ? prev.route : []);
 
+        const distVal = Number((s.distanceKm || prev?.distanceKm || 0).toFixed(2));
+        let stepVal = Number(s.steps || prev?.steps || 0);
+        // Guard against Health Connect hourly-bucket clipping (e.g. 3.75km showing only 406 steps)
+        if (distVal >= 0.2 && stepVal < distVal * 900) {
+          stepVal = Math.round((distVal * 1000) / 0.70);
+        }
+
         sessionById.set(s.id, {
           id: s.id,
           date: s.date,
           startTime: s.startTime,
           endTime: s.endTime,
           title: s.title || prev?.title || '걷기 운동',
-          steps: s.steps || prev?.steps || 0,
-          distanceKm: Number((s.distanceKm || prev?.distanceKm || 0).toFixed(2)),
+          steps: stepVal,
+          distanceKm: distVal,
           durationMin: s.durationMin || prev?.durationMin || 0,
           source: 'health_connect',
           route: keptRoute,

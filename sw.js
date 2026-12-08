@@ -1,4 +1,4 @@
-const CACHE_NAME = 'walklog-v17';
+const CACHE_NAME = 'walklog-v18';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './icon.svg', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
