@@ -196,12 +196,106 @@ button { font: inherit; cursor: pointer; }
   padding: 14px 16px calc(var(--nav-h) + 22px + var(--safe-bottom));
 }
 
-/* Calendar tab: ZERO vertical scroll, 1 full page */
-body[data-view="calendar"] .app-main {
+/* Calendar & Today tabs: ZERO vertical page scroll, 1 full page */
+body[data-view="calendar"] .app-main,
+body[data-view="today"] .app-main {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: 10px 12px calc(var(--nav-h) + 8px + var(--safe-bottom));
+  padding: 10px 14px calc(var(--nav-h) + 8px + var(--safe-bottom));
+}
+
+body[data-view="today"] #tab-today.active {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  gap: 8px;
+}
+
+body[data-view="today"] .t3-heading {
+  flex: none;
+  margin-bottom: 0;
+}
+
+body[data-view="today"] .t3-h1 {
+  font-size: 22px;
+}
+
+body[data-view="today"] .hero-card {
+  flex: none;
+  padding: 10px 14px 11px;
+}
+
+body[data-view="today"] .ring-container {
+  width: 132px;
+  height: 132px;
+  margin: 2px 0 8px;
+}
+
+body[data-view="today"] .hero-steps {
+  font-size: 27px;
+}
+
+body[data-view="today"] .hero-goal-label {
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+body[data-view="today"] .hero-percent {
+  font-size: 11.5px;
+  margin-top: 3px;
+}
+
+body[data-view="today"] .metric-grid {
+  padding-top: 9px;
+}
+
+body[data-view="today"] .metric-val {
+  font-size: 14px;
+}
+
+body[data-view="today"] .walk-action-card {
+  flex: none;
+  padding: 8px;
+}
+
+body[data-view="today"] .walk-action-buttons .btn-blue,
+body[data-view="today"] .walk-action-buttons .btn-soft {
+  padding: 9px 10px;
+  font-size: 13px;
+}
+
+body[data-view="today"] .t3-section-bar {
+  flex: none;
+  margin: 2px 2px -2px;
+  font-size: 12.5px;
+}
+
+body[data-view="today"] #todaySessionList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  gap: 6px;
+}
+
+body[data-view="today"] #todaySessionList .session-item {
+  padding: 8px 11px;
+}
+
+body[data-view="today"] #todaySessionList .t3-empty {
+  padding: 12px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+body[data-view="today"] .mini-week-strip {
+  flex: none;
+}
+
+body[data-view="today"] .mini-day {
+  padding: 6px 2px;
+  gap: 3px;
 }
 
 body[data-view="calendar"] .hc-banner {
