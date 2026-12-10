@@ -1766,12 +1766,77 @@
   }
 
   // ---------------- GPX Import ----------------
+  function parseLocalIsoMs(isoStr) {
+    if (!isoStr) return NaN;
+    const dt = new Date(isoStr);
+    return dt.getTime();
+  }
+
+  function findMatchingSessionForGpx(dateKey, startMs, endMs, gpxDistKm) {
+    const sameDay = (store.sessions || []).filter(
+      (s) => s && s.id && !String(s.id).startsWith('demo-') && s.date === dateKey
+    );
+    if (sameDay.length === 0) return null;
+
+    const hasValidTime = Number.isFinite(startMs);
+    const scoreCandidate = (s) => {
+      const hasRoute = Array.isArray(s.route) && s.route.length > 1;
+      const sStart = parseLocalIsoMs(s.startTime);
+      const sEnd = parseLocalIsoMs(s.endTime) || (Number.isFinite(sStart) ? sStart + (s.durationMin || 20) * 60000 : NaN);
+
+      let timeMatched = false;
+      let timeDiffMin = Infinity;
+      if (hasValidTime && Number.isFinite(sStart)) {
+        const gEnd = Number.isFinite(endMs) && endMs >= startMs ? endMs : startMs + 60000;
+        const overlaps = startMs <= sEnd + 10 * 60000 && gEnd >= sStart - 10 * 60000;
+        timeDiffMin = Math.abs(startMs - sStart) / 60000;
+        if (overlaps || timeDiffMin <= 30) {
+          timeMatched = true;
+        }
+      }
+
+      const distDiff = Math.abs((Number(s.distanceKm) || 0) - gpxDistKm);
+      return { s, hasRoute, timeMatched, timeDiffMin, distDiff };
+    };
+
+    const scored = sameDay.map(scoreCandidate);
+
+    // 1. Best match: overlapping or within ±30min, preferring sessions without a route yet & health_connect
+    const timeMatches = scored.filter((c) => c.timeMatched);
+    if (timeMatches.length > 0) {
+      timeMatches.sort((a, b) => {
+        if (a.hasRoute !== b.hasRoute) return a.hasRoute ? 1 : -1;
+        if ((a.s.source === 'health_connect') !== (b.s.source === 'health_connect')) {
+          return a.s.source === 'health_connect' ? -1 : 1;
+        }
+        return a.timeDiffMin - b.timeDiffMin;
+      });
+      return timeMatches[0].s;
+    }
+
+    // 2. Fallback: same-day session without a route (preferring closest distance)
+    const routeless = scored.filter((c) => !c.hasRoute);
+    if (routeless.length === 1) {
+      return routeless[0].s;
+    }
+    if (routeless.length > 1) {
+      routeless.sort((a, b) => a.distDiff - b.distDiff);
+      const best = routeless[0];
+      if (gpxDistKm <= 0.2 || best.distDiff <= Math.max(1.0, gpxDistKm * 0.5)) {
+        return best.s;
+      }
+    }
+
+    return null;
+  }
+
   function handleGpxImport(file) {
     const reader = new FileReader();
     reader.onload = () => {
       try {
         const xml = new DOMParser().parseFromString(reader.result, 'application/xml');
-        const pts = Array.from(xml.querySelectorAll('trkpt')).map((el) => [
+        const trkpts = Array.from(xml.querySelectorAll('trkpt'));
+        const pts = trkpts.map((el) => [
           parseFloat(el.getAttribute('lat')),
           parseFloat(el.getAttribute('lon'))
         ]).filter((p) => !isNaN(p[0]) && !isNaN(p[1]));
@@ -1784,29 +1849,83 @@
         for (let i = 1; i < pts.length; i++) {
           distM += haversineMeters(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
         }
-        const name = xml.querySelector('trk > name')?.textContent || file.name.replace(/\.gpx$/i, '');
-        const timeText = xml.querySelector('trkpt > time')?.textContent;
-        const gpxDt = timeText && !Number.isNaN(new Date(timeText).getTime()) ? new Date(timeText) : new Date();
-        const dateKey = toDateKey(gpxDt);
-        const localIso = toLocalIsoString(gpxDt);
+        const gpxDistKm = Number((distM / 1000).toFixed(2));
+        const name = xml.querySelector('trk > name')?.textContent?.trim() || file.name.replace(/\.gpx$/i, '');
+
+        // Read first and last valid timestamps from GPX trackpoints (fallback to metadata time)
+        let startDt = null;
+        let endDt = null;
+        for (let i = 0; i < trkpts.length; i++) {
+          const t = trkpts[i].querySelector('time')?.textContent?.trim();
+          if (t) {
+            const d = new Date(t);
+            if (!Number.isNaN(d.getTime())) {
+              startDt = d;
+              break;
+            }
+          }
+        }
+        for (let i = trkpts.length - 1; i >= 0; i--) {
+          const t = trkpts[i].querySelector('time')?.textContent?.trim();
+          if (t) {
+            const d = new Date(t);
+            if (!Number.isNaN(d.getTime())) {
+              endDt = d;
+              break;
+            }
+          }
+        }
+        if (!startDt) {
+          const metaT = xml.querySelector('metadata > time')?.textContent?.trim();
+          const d = metaT ? new Date(metaT) : new Date();
+          startDt = !Number.isNaN(d.getTime()) ? d : new Date();
+        }
+        if (!endDt || endDt < startDt) {
+          endDt = startDt;
+        }
+
+        const dateKey = toDateKey(startDt);
+        const startIso = toLocalIsoString(startDt);
+        const endIso = toLocalIsoString(endDt);
+        const gpxDurMin = endDt > startDt
+          ? Math.max(1, Math.round((endDt.getTime() - startDt.getTime()) / 60000))
+          : Math.max(1, Math.round(distM / 75));
+
+        const matched = findMatchingSessionForGpx(dateKey, startDt.getTime(), endDt.getTime(), gpxDistKm);
+        if (matched) {
+          matched.route = pts;
+          matched.consentRequired = false;
+          if (!matched.distanceKm || matched.distanceKm <= 0) matched.distanceKm = gpxDistKm;
+          if (!matched.durationMin || matched.durationMin <= 0) matched.durationMin = gpxDurMin;
+          saveStore();
+          selectedRouteId = matched.id;
+          document.getElementById('settingsModal').classList.add('hidden');
+          renderAll();
+          switchTab('map');
+          showToast(`기존 산책 기록(${matched.title})에 GPX 경로를 합쳤습니다!`);
+          return;
+        }
+
         const id = 'gpx-' + Date.now();
         store.sessions.unshift({
           id,
           date: dateKey,
-          startTime: localIso,
-          endTime: localIso,
+          startTime: startIso,
+          endTime: endIso,
           title: name,
           steps: Math.round(distM / STRIDE_METERS),
-          distanceKm: Number((distM / 1000).toFixed(2)),
-          durationMin: Math.round(distM / 75),
+          distanceKm: gpxDistKm,
+          durationMin: gpxDurMin,
           source: 'gpx',
           route: pts
         });
+        store.sessions.sort((a, b) => (b.startTime || b.date || '').localeCompare(a.startTime || a.date || ''));
         saveStore();
         selectedRouteId = id;
         document.getElementById('settingsModal').classList.add('hidden');
+        renderAll();
         switchTab('map');
-        showToast(`GPX 경로(${(distM / 1000).toFixed(2)}km)를 불러왔습니다!`);
+        showToast(`새 GPX 경로(${gpxDistKm.toFixed(2)}km)를 추가했습니다!`);
       } catch {
         showToast('GPX 파싱 오류');
       }
