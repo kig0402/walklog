@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.11" />
+  <link rel="stylesheet" href="styles.css?v=2.0.12" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -293,11 +293,14 @@
         <div id="mapCard" class="t3-card map-card">
           <div class="walk-map-wrap">
             <div id="walkMap" class="walk-map"></div>
-            <button id="btnToggleMapFullscreen" class="map-fs-btn" type="button" aria-label="지도 전체화면 확대" title="전체화면 확대">
-              <svg class="ico-expand" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-              <svg class="ico-compress" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-              <span class="map-fs-label">확대</span>
-            </button>
+            <div class="map-top-controls">
+              <button id="btnToggleMapType" class="map-ctrl-btn hidden" type="button" aria-label="스카이뷰 전환" title="일반지도/위성 전환">위성</button>
+              <button id="btnToggleMapFullscreen" class="map-fs-btn" type="button" aria-label="지도 전체화면 확대" title="전체화면 확대">
+                <svg class="ico-expand" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <svg class="ico-compress" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <span class="map-fs-label">확대</span>
+              </button>
+            </div>
           </div>
           <div id="mapSelectedInfo" class="map-selected-info">
             현재 위치를 확인하는 중입니다...
@@ -583,10 +586,11 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
+  <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=4a6dc55940b1c74c884a858edc905a68&autoload=false"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="app.js?v=2.0.17"></script>
+  <script src="app.js?v=2.0.18"></script>
 </body>
 </html>

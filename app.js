@@ -30,7 +30,14 @@
   let calViewMode = settings.calViewMode || 'month'; // 'month' | 'agenda'
   let selectedDate = toDateKey(new Date());
 
-  // Map state
+  // Map state (Kakao Map primary, Leaflet fallback)
+  let mapProvider = null; // 'kakao' | 'leaflet'
+  let kakaoMap = null;
+  let kakaoSdkLoading = false;
+  let kakaoRouteOverlays = [];
+  let kakaoUserOverlays = [];
+  let kakaoIsSkyview = false;
+  let kakaoLivePolyline = null;
   let map = null;
   let routeLayerGroup = null;
   let userLocLayer = null;
@@ -675,14 +682,8 @@
       }
       if (liveWalk.active) {
         updateLiveUI();
-        if (map && routeLayerGroup && liveWalk.points.length > 1) {
-          const latlngs = liveWalk.points.map((p) => [p.lat, p.lng]);
-          if (!livePolyline) {
-            routeLayerGroup.clearLayers();
-            livePolyline = L.polyline(latlngs, { color: '#2d7ff9', weight: 5 }).addTo(routeLayerGroup);
-          } else {
-            livePolyline.setLatLngs(latlngs);
-          }
+        if (liveWalk.points.length > 1) {
+          drawLiveWalkPolyline(liveWalk.points);
         }
       }
     } catch (e) {
@@ -846,7 +847,7 @@
       }
       if (selectedRouteId === removed.id) {
         selectedRouteId = null;
-        if (routeLayerGroup) routeLayerGroup.clearLayers();
+        clearMapRouteOverlays();
       }
       if (typeof markSessionDeletedForCloud === 'function') {
         markSessionDeletedForCloud(removed.id);
@@ -1454,9 +1455,76 @@
     document.getElementById('dayPopoverBack').classList.add('hidden');
   }
 
-  // ---------------- Render: MAP & CURRENT LOCATION ----------------
-  function initMapIfNeeded() {
-    if (map || typeof L === 'undefined') return;
+  // ---------------- Render: MAP & CURRENT LOCATION (Kakao Map + Leaflet Fallback) ----------------
+  function clearMapRouteOverlays() {
+    if (kakaoRouteOverlays.length > 0) {
+      kakaoRouteOverlays.forEach((ov) => { try { ov.setMap(null); } catch {} });
+      kakaoRouteOverlays = [];
+    }
+    if (kakaoLivePolyline) {
+      try { kakaoLivePolyline.setMap(null); } catch {}
+      kakaoLivePolyline = null;
+    }
+    if (routeLayerGroup) routeLayerGroup.clearLayers();
+    livePolyline = null;
+  }
+
+  function clearMapUserOverlays() {
+    if (kakaoUserOverlays.length > 0) {
+      kakaoUserOverlays.forEach((ov) => { try { ov.setMap(null); } catch {} });
+      kakaoUserOverlays = [];
+    }
+    if (userLocLayer) userLocLayer.clearLayers();
+  }
+
+  function drawLiveWalkPolyline(points) {
+    if (!points || points.length < 2) return;
+    if (mapProvider === 'kakao' && kakaoMap && window.kakao?.maps) {
+      const path = points.map((p) => new window.kakao.maps.LatLng(p.lat, p.lng));
+      if (!kakaoLivePolyline) {
+        clearMapRouteOverlays();
+        kakaoLivePolyline = new window.kakao.maps.Polyline({
+          path,
+          strokeWeight: 5,
+          strokeColor: '#2d7ff9',
+          strokeOpacity: 0.92,
+          strokeStyle: 'solid'
+        });
+        kakaoLivePolyline.setMap(kakaoMap);
+        kakaoRouteOverlays.push(kakaoLivePolyline);
+      } else {
+        kakaoLivePolyline.setPath(path);
+      }
+      return;
+    }
+    if (map && routeLayerGroup) {
+      const latlngs = points.map((p) => [p.lat, p.lng]);
+      if (!livePolyline) {
+        routeLayerGroup.clearLayers();
+        livePolyline = L.polyline(latlngs, { color: '#2d7ff9', weight: 5 }).addTo(routeLayerGroup);
+      } else {
+        livePolyline.setLatLngs(latlngs);
+      }
+    }
+  }
+
+  function refreshMapLayout(refitSelected = false) {
+    if (mapProvider === 'kakao' && kakaoMap) {
+      const prevCenter = kakaoMap.getCenter();
+      kakaoMap.relayout();
+      if (refitSelected && selectedRouteId) {
+        selectRouteOnMap(selectedRouteId);
+      } else if (prevCenter) {
+        kakaoMap.setCenter(prevCenter);
+      }
+    } else if (map) {
+      map.invalidateSize({ animate: false });
+    }
+  }
+
+  function initLeafletFallback() {
+    if (mapProvider || map || typeof L === 'undefined') return;
+    mapProvider = 'leaflet';
     map = L.map('walkMap', { zoomControl: true }).setView([37.5665, 126.9780], 14);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -1466,8 +1534,96 @@
     userLocLayer = L.layerGroup().addTo(map);
   }
 
+  function initMapIfNeeded() {
+    if (mapProvider) return;
+    const container = document.getElementById('walkMap');
+    if (!container) return;
+
+    if (window.kakao && window.kakao.maps) {
+      if (kakaoSdkLoading) return;
+      kakaoSdkLoading = true;
+      try {
+        window.kakao.maps.load(() => {
+          kakaoSdkLoading = false;
+          if (mapProvider) return;
+          try {
+            kakaoMap = new window.kakao.maps.Map(container, {
+              center: new window.kakao.maps.LatLng(37.5665, 126.9780),
+              level: 4
+            });
+            const zoomControl = new window.kakao.maps.ZoomControl();
+            kakaoMap.addControl(zoomControl, window.kakao.maps.ControlPosition.LEFT);
+            mapProvider = 'kakao';
+
+            const btnMapType = document.getElementById('btnToggleMapType');
+            if (btnMapType) btnMapType.classList.remove('hidden');
+
+            if (selectedRouteId) {
+              selectRouteOnMap(selectedRouteId);
+              if (lastKnownUserLoc) {
+                updateUserLocationMarker(lastKnownUserLoc[0], lastKnownUserLoc[1], lastKnownUserLoc[2], false);
+              }
+            } else if (lastKnownUserLoc) {
+              updateUserLocationMarker(lastKnownUserLoc[0], lastKnownUserLoc[1], lastKnownUserLoc[2], true);
+            } else {
+              locateUser(true);
+            }
+            setTimeout(() => refreshMapLayout(Boolean(selectedRouteId)), 150);
+          } catch (e) {
+            console.warn('Kakao Map init failed, falling back to Leaflet:', e);
+            initLeafletFallback();
+          }
+        });
+        return;
+      } catch (e) {
+        kakaoSdkLoading = false;
+        console.warn('Kakao Maps SDK load error, falling back to Leaflet:', e);
+      }
+    }
+
+    initLeafletFallback();
+  }
+
   function updateUserLocationMarker(lat, lng, accuracy, shouldPan) {
     lastKnownUserLoc = [lat, lng, accuracy || 20];
+
+    if (mapProvider === 'kakao' && kakaoMap && window.kakao?.maps) {
+      clearMapUserOverlays();
+      const center = new window.kakao.maps.LatLng(lat, lng);
+      if (accuracy && accuracy < 300) {
+        const circle = new window.kakao.maps.Circle({
+          center,
+          radius: accuracy,
+          strokeWeight: 1,
+          strokeColor: '#2d7ff9',
+          strokeOpacity: 0.45,
+          fillColor: '#2d7ff9',
+          fillOpacity: 0.14
+        });
+        circle.setMap(kakaoMap);
+        kakaoUserOverlays.push(circle);
+      }
+      const dotOverlay = new window.kakao.maps.CustomOverlay({
+        position: center,
+        content: `<div class="my-loc-wrap"><div class="my-loc-pulse"></div><div class="my-loc-dot"></div></div>`,
+        xAnchor: 0.5,
+        yAnchor: 0.5,
+        zIndex: 6
+      });
+      dotOverlay.setMap(kakaoMap);
+      kakaoUserOverlays.push(dotOverlay);
+
+      if (shouldPan) {
+        kakaoMap.setLevel(3);
+        kakaoMap.panTo(center);
+        if (!selectedRouteId) {
+          document.getElementById('mapSelectedInfo').innerHTML =
+            `📍 <strong>현재 위치 표시됨</strong> (정확도 ±${Math.round(accuracy || 15)}m)`;
+        }
+      }
+      return;
+    }
+
     if (!map || !userLocLayer) return;
     userLocLayer.clearLayers();
 
@@ -1531,7 +1687,7 @@
 
   function renderMapTab() {
     initMapIfNeeded();
-    if (map) setTimeout(() => map.invalidateSize(), 100);
+    setTimeout(() => refreshMapLayout(Boolean(selectedRouteId)), 120);
 
     const routeSessions = store.sessions.filter((s) => (s.route && s.route.length > 1) || s.consentRequired);
     document.getElementById('routeCountLabel').textContent = `${routeSessions.length}개`;
@@ -1553,15 +1709,55 @@
   }
 
   function selectRouteOnMap(sessionId) {
-    initMapIfNeeded();
-    if (!map || !routeLayerGroup) return;
     const s = store.sessions.find((x) => x.id === sessionId);
     if (!s || !s.route || s.route.length < 2) return;
-
     selectedRouteId = sessionId;
-    routeLayerGroup.clearLayers();
+    initMapIfNeeded();
 
     const latlngs = s.route.map((pt) => [pt[0], pt[1]]);
+    document.getElementById('mapSelectedInfo').innerHTML =
+      `<strong>${escapeHtml(s.title)}</strong> · ${s.date} · ${(s.distanceKm || 0).toFixed(2)} km · ${s.durationMin || 0}분 (${latlngs.length} GPS 포인트)`;
+
+    if (mapProvider === 'kakao' && kakaoMap && window.kakao?.maps) {
+      clearMapRouteOverlays();
+      const kPath = latlngs.map((pt) => new window.kakao.maps.LatLng(pt[0], pt[1]));
+      const poly = new window.kakao.maps.Polyline({
+        path: kPath,
+        strokeWeight: 5,
+        strokeColor: '#18a957',
+        strokeOpacity: 0.92,
+        strokeStyle: 'solid'
+      });
+      poly.setMap(kakaoMap);
+      kakaoRouteOverlays.push(poly);
+
+      const startOv = new window.kakao.maps.CustomOverlay({
+        position: kPath[0],
+        content: `<div style="background:#18a957;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">출</div>`,
+        xAnchor: 0.5,
+        yAnchor: 0.5,
+        zIndex: 5
+      });
+      const endOv = new window.kakao.maps.CustomOverlay({
+        position: kPath[kPath.length - 1],
+        content: `<div style="background:#e5484d;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">도</div>`,
+        xAnchor: 0.5,
+        yAnchor: 0.5,
+        zIndex: 5
+      });
+      startOv.setMap(kakaoMap);
+      endOv.setMap(kakaoMap);
+      kakaoRouteOverlays.push(startOv, endOv);
+
+      const bounds = new window.kakao.maps.LatLngBounds();
+      kPath.forEach((ll) => bounds.extend(ll));
+      kakaoMap.setBounds(bounds, 36, 36, 36, 36);
+      return;
+    }
+
+    if (!map || !routeLayerGroup) return;
+    routeLayerGroup.clearLayers();
+
     const poly = L.polyline(latlngs, { color: '#18a957', weight: 5, opacity: 0.92 }).addTo(routeLayerGroup);
 
     const startIcon = L.divIcon({
@@ -1580,9 +1776,6 @@
     L.marker(latlngs[0], { icon: startIcon }).addTo(routeLayerGroup);
     L.marker(latlngs[latlngs.length - 1], { icon: endIcon }).addTo(routeLayerGroup);
     map.fitBounds(poly.getBounds(), { padding: [26, 26] });
-
-    document.getElementById('mapSelectedInfo').innerHTML =
-      `<strong>${escapeHtml(s.title)}</strong> · ${s.date} · ${(s.distanceKm || 0).toFixed(2)} km · ${s.durationMin || 0}분 (${latlngs.length} GPS 포인트)`;
   }
 
   function setMapFullscreen(enabled) {
@@ -1597,12 +1790,8 @@
     btn.setAttribute('aria-label', isFs ? '지도 전체화면 닫기' : '지도 전체화면 확대');
     btn.setAttribute('title', isFs ? '전체화면 닫기' : '전체화면 확대');
 
-    if (map) {
-      map.invalidateSize({ animate: false });
-      setTimeout(() => {
-        if (map) map.invalidateSize({ animate: false });
-      }, 180);
-    }
+    refreshMapLayout(false);
+    setTimeout(() => refreshMapLayout(false), 180);
   }
 
   function toggleMapFullscreen() {
@@ -1682,14 +1871,12 @@
     document.getElementById('liveGpsStatus').textContent = `GPS 연결됨 (정확도 ±${Math.round(accuracy || 10)}m)`;
     updateLiveUI();
 
-    if (map && routeLayerGroup) {
-      const latlngs = liveWalk.points.map((p) => [p.lat, p.lng]);
-      if (!livePolyline) {
-        routeLayerGroup.clearLayers();
-        livePolyline = L.polyline(latlngs, { color: '#2d7ff9', weight: 5 }).addTo(routeLayerGroup);
-      } else {
-        livePolyline.setLatLngs(latlngs);
-      }
+    if (liveWalk.points.length > 1) {
+      drawLiveWalkPolyline(liveWalk.points);
+    }
+    if (mapProvider === 'kakao' && kakaoMap && window.kakao?.maps) {
+      kakaoMap.panTo(new window.kakao.maps.LatLng(lat, lng));
+    } else if (map) {
       map.panTo([lat, lng]);
     }
   }
@@ -2011,7 +2198,7 @@
           selectedDate = toDateKey(now);
         } else if (target === 'map' && currentTab === 'map') {
           selectedRouteId = null;
-          if (routeLayerGroup) routeLayerGroup.clearLayers();
+          clearMapRouteOverlays();
           locateUser(true);
         }
         switchTab(target);
@@ -2164,12 +2351,26 @@
       }
     });
 
-    // Map locate me & fullscreen toggle
+    // Map locate me, map type toggle & fullscreen toggle
     document.getElementById('btnLocateMe').addEventListener('click', () => {
       selectedRouteId = null;
-      if (routeLayerGroup) routeLayerGroup.clearLayers();
+      clearMapRouteOverlays();
       locateUser(true);
     });
+
+    const btnMapType = document.getElementById('btnToggleMapType');
+    if (btnMapType) {
+      btnMapType.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (mapProvider !== 'kakao' || !kakaoMap || !window.kakao?.maps) return;
+        kakaoIsSkyview = !kakaoIsSkyview;
+        kakaoMap.setMapTypeId(
+          kakaoIsSkyview ? window.kakao.maps.MapTypeId.HYBRID : window.kakao.maps.MapTypeId.ROADMAP
+        );
+        btnMapType.classList.toggle('active', kakaoIsSkyview);
+        btnMapType.textContent = kakaoIsSkyview ? '지도' : '위성';
+      });
+    }
 
     const btnMapFs = document.getElementById('btnToggleMapFullscreen');
     if (btnMapFs) {

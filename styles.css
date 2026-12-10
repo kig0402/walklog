@@ -1287,11 +1287,18 @@ body[data-view="calendar"] .hc-banner {
   z-index: 1;
 }
 
-.map-fs-btn {
+.map-top-controls {
   position: absolute;
   top: 10px;
   right: 10px;
   z-index: 1001;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-ctrl-btn,
+.map-fs-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1308,6 +1315,12 @@ body[data-view="calendar"] .hc-banner {
   -webkit-tap-highlight-color: transparent;
   transition: transform 0.12s ease, background 0.15s ease;
 }
+.map-ctrl-btn.active {
+  background: var(--blue);
+  color: #ffffff;
+  border-color: var(--blue);
+}
+.map-ctrl-btn:active,
 .map-fs-btn:active {
   transform: scale(0.96);
 }
@@ -1343,10 +1356,12 @@ body.map-fs-open {
   height: 100%;
   border-radius: 0;
 }
-.map-card.map-fullscreen .map-fs-btn {
+.map-card.map-fullscreen .map-top-controls {
   top: calc(12px + var(--safe-top));
   right: 12px;
-  background: var(--paper);
+}
+.map-card.map-fullscreen .map-ctrl-btn,
+.map-card.map-fullscreen .map-fs-btn {
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.24);
 }
 .map-card.map-fullscreen .map-fs-btn .ico-expand {
