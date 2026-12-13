@@ -136,6 +136,35 @@
     if (changed) saveStore();
   }
 
+  function computeReliableDayDuration(steps, rawDur, isManual = false) {
+    const s = Number(steps || 0);
+    const dur = Math.round(Number(rawDur || 0));
+    if (isManual && dur > 0) return dur;
+    const estDur = Math.round(s / 105);
+    if (dur <= 0) return estDur;
+    // If Health Connect only logged a tiny partial workout (e.g. 9 min) on a high-step day,
+    // use step-based walking time so total daily walk duration is realistic.
+    if (s >= 1500 && dur < Math.round(estDur * 0.65)) {
+      return estDur;
+    }
+    return dur;
+  }
+
+  function normalizeDayDurations() {
+    if (!store.days || typeof store.days !== 'object') return;
+    let changed = false;
+    Object.keys(store.days).forEach((k) => {
+      const d = store.days[k];
+      if (!d || d.source === 'manual') return;
+      const fixed = computeReliableDayDuration(d.steps, d.durationMin, false);
+      if (fixed !== Number(d.durationMin || 0)) {
+        d.durationMin = fixed;
+        changed = true;
+      }
+    });
+    if (changed) saveStore();
+  }
+
   function parseDateKey(key) {
     const [y, m, d] = key.split('-').map(Number);
     return new Date(y, m - 1, d);
@@ -550,10 +579,12 @@
         const distanceKm = (keepHigherLocal && existingSteps > hcSteps && existing.distanceKm)
           ? Number(existing.distanceKm)
           : (hcDist > 0 ? Number(hcDist.toFixed(2)) : (existing.distanceKm || estimateDistanceKm(steps)));
+        const rawDur = Math.max(Number(d.durationMin || 0), Number(existing.durationMin || 0));
+        const isManualKeep = existing.source === 'manual' && existingSteps > hcSteps;
         store.days[d.date] = {
           steps,
           distanceKm,
-          durationMin: d.durationMin || existing.durationMin || Math.round(steps / 105),
+          durationMin: computeReliableDayDuration(steps, rawDur, isManualKeep),
           calories: d.calories || existing.calories || estimateCalories(steps),
           memo: existing.memo || '',
           source: (keepHigherLocal && existingSteps > hcSteps) ? existing.source : 'health_connect'
@@ -611,13 +642,23 @@
       Object.keys(sessTotalsByDate).forEach((dateKey) => {
         const st = sessTotalsByDate[dateKey];
         const cur = store.days[dateKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '', source: 'gps' };
+        let updated = false;
         if (st.steps > Number(cur.steps || 0)) {
           cur.steps = st.steps;
           cur.distanceKm = Math.max(Number(cur.distanceKm || 0), Number(st.dist.toFixed(2)));
-          cur.durationMin = Math.max(Number(cur.durationMin || 0), st.dur);
           cur.calories = Math.max(Number(cur.calories || 0), estimateCalories(cur.steps));
-          store.days[dateKey] = cur;
+          updated = true;
         }
+        const bestDur = computeReliableDayDuration(
+          cur.steps,
+          Math.max(Number(cur.durationMin || 0), st.dur),
+          cur.source === 'manual'
+        );
+        if (bestDur !== Number(cur.durationMin || 0)) {
+          cur.durationMin = bestDur;
+          updated = true;
+        }
+        if (updated) store.days[dateKey] = cur;
       });
 
       store.lastSync = new Date().toISOString();
@@ -1178,7 +1219,7 @@
     document.getElementById('btnCalModeMonth').classList.toggle('active', !isAgenda);
     document.getElementById('btnCalModeAgenda').classList.toggle('active', isAgenda);
     if (isAgenda) {
-      document.getElementById('calMonthTitle').textContent = '전체 기록';
+      document.getElementById('calMonthTitle').textContent = '산책목록';
       renderCalendarAgenda(true);
     }
   }
@@ -1221,11 +1262,54 @@
     </svg>`;
   }
 
-  // Infinite-scroll state for all-history Agenda view (smooth even with years of logs)
+  // Infinite-scroll state for all-history Agenda view (sticky month headers + per-month summary)
   let agendaAllDates = [];
   let agendaRenderedCount = 0;
-  let agendaLastMonthHeader = '';
+  let agendaActiveMonth = '';
   const AGENDA_BATCH_SIZE = 40;
+
+  function updateAgendaMonthSummary(ymKey) {
+    if (!ymKey) return;
+    const [y, m] = ymKey.split('-').map(Number);
+    if (!y || !m) return;
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const todayKey = toDateKey(new Date());
+    let cCircle = 0, cTriangle = 0, cX = 0;
+    for (let day = 1; day <= daysInMonth; day++) {
+      const key = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (key > todayKey) break;
+      const b = getBadgeInfo(store.days[key]?.steps || 0, false);
+      if (b.type === 'circle') cCircle++;
+      else if (b.type === 'triangle') cTriangle++;
+      else if (b.type === 'x') cX++;
+    }
+    document.getElementById('calCountCircle').textContent = `${cCircle}일`;
+    document.getElementById('calCountTriangle').textContent = `${cTriangle}일`;
+    document.getElementById('calCountX').textContent = `${cX}일`;
+  }
+
+  function syncAgendaActiveMonth() {
+    if (calViewMode !== 'agenda') return;
+    const wrap = document.getElementById('calendarAgendaArea');
+    if (!wrap) return;
+    const sections = wrap.querySelectorAll('.agenda-month-section');
+    if (sections.length === 0) return;
+
+    const wrapRect = wrap.getBoundingClientRect();
+    let activeYm = sections[0].dataset.ym;
+    for (let i = 0; i < sections.length; i++) {
+      const rect = sections[i].getBoundingClientRect();
+      if (rect.top <= wrapRect.top + 14) {
+        activeYm = sections[i].dataset.ym;
+      } else {
+        break;
+      }
+    }
+    if (activeYm && activeYm !== agendaActiveMonth) {
+      agendaActiveMonth = activeYm;
+      updateAgendaMonthSummary(activeYm);
+    }
+  }
 
   function renderCalendarAgenda(reset = true) {
     const wrap = document.getElementById('calendarAgendaArea');
@@ -1244,26 +1328,21 @@
       });
       agendaAllDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a));
       agendaRenderedCount = 0;
-      agendaLastMonthHeader = '';
+      agendaActiveMonth = '';
       wrap.innerHTML = '';
       wrap.scrollTop = 0;
 
-      // Update top summary strip to show all-time totals in Agenda mode
-      let totalCircle = 0, totalTri = 0, totalX = 0;
-      agendaAllDates.forEach((k) => {
-        const b = getBadgeInfo(store.days[k]?.steps || 0, false);
-        if (b.type === 'circle') totalCircle++;
-        else if (b.type === 'triangle') totalTri++;
-        else if (b.type === 'x') totalX++;
-      });
-      document.getElementById('calCountCircle').textContent = `${totalCircle}일`;
-      document.getElementById('calCountTriangle').textContent = `${totalTri}일`;
-      document.getElementById('calCountX').textContent = `${totalX}일`;
-
       if (agendaAllDates.length === 0) {
+        const nowYm = todayKey.slice(0, 7);
+        agendaActiveMonth = nowYm;
+        updateAgendaMonthSummary(nowYm);
         wrap.innerHTML = `<div class="t3-empty">아직 기록된 산책 데이터가 없습니다.<br/>상단 동기화(↻) 또는 실시간 산책 시작을 눌러보세요.</div>`;
         return;
       }
+
+      const firstYm = agendaAllDates[0].slice(0, 7);
+      agendaActiveMonth = firstYm;
+      updateAgendaMonthSummary(firstYm);
     }
 
     appendNextAgendaBatch();
@@ -1283,21 +1362,29 @@
     const slice = agendaAllDates.slice(agendaRenderedCount, agendaRenderedCount + AGENDA_BATCH_SIZE);
     agendaRenderedCount += slice.length;
 
-    const frag = document.createDocumentFragment();
-    const temp = document.createElement('div');
-    let html = '';
+    const getOrCreateMonthDaysContainer = (ymKey, ymLabel) => {
+      let sec = wrap.querySelector(`.agenda-month-section[data-ym="${ymKey}"]`);
+      if (!sec) {
+        sec = document.createElement('div');
+        sec.className = 'agenda-month-section';
+        sec.dataset.ym = ymKey;
+        sec.innerHTML = `
+          <div class="agenda-month-header">
+            <span class="agenda-month-header-pill">${ymLabel}</span>
+          </div>
+          <div class="agenda-month-days"></div>`;
+        wrap.appendChild(sec);
+      }
+      return sec.querySelector('.agenda-month-days');
+    };
 
     slice.forEach((key) => {
       const rec = store.days[key];
       const daySessions = store.sessions.filter((s) => s.date === key);
       const steps = Number(rec?.steps || 0);
       const dt = parseDateKey(key);
+      const ymKey = key.slice(0, 7);
       const ymLabel = `${dt.getFullYear()}년 ${dt.getMonth() + 1}월`;
-
-      if (ymLabel !== agendaLastMonthHeader) {
-        agendaLastMonthHeader = ymLabel;
-        html += `<div class="agenda-month-divider">${ymLabel}</div>`;
-      }
 
       const isToday = key === todayKey;
       const relPrefix = isToday ? '오늘 · ' : (key === yestKey ? '어제 · ' : '');
@@ -1352,30 +1439,32 @@
           </div>`;
       }
 
-      html += `
-        <div class="agenda-day-group">
-          <div class="agenda-date-head" data-agenda-date="${key}">
-            <div class="agenda-date-left">
-              <span class="agenda-date-num ${isToday ? 'is-today' : ''}">${dateNumLabel}</span>
-              <span class="agenda-date-sub">${relPrefix}${daysKor[dt.getDay()]}</span>
-            </div>
-            <div class="agenda-date-right">
-              <span>${daySessions.length > 0 ? `${daySessions.length}건` : `${formatNumber(steps)}보`}</span>
-              ${getBadgeSvg(badge.type, 16)}
-            </div>
+      const dayGroupEl = document.createElement('div');
+      dayGroupEl.className = 'agenda-day-group';
+      dayGroupEl.innerHTML = `
+        <div class="agenda-date-head" data-agenda-date="${key}">
+          <div class="agenda-date-left">
+            <span class="agenda-date-num ${isToday ? 'is-today' : ''}">${dateNumLabel}</span>
+            <span class="agenda-date-sub">${relPrefix}${daysKor[dt.getDay()]}</span>
           </div>
-          <div class="agenda-cards">${cardsHtml}</div>
-        </div>`;
+          <div class="agenda-date-right">
+            <span>${daySessions.length > 0 ? `${daySessions.length}건` : `${formatNumber(steps)}보`}</span>
+            ${getBadgeSvg(badge.type, 16)}
+          </div>
+        </div>
+        <div class="agenda-cards">${cardsHtml}</div>`;
+      bindAgendaEvents(dayGroupEl);
+
+      const daysContainer = getOrCreateMonthDaysContainer(ymKey, ymLabel);
+      daysContainer.appendChild(dayGroupEl);
     });
 
     if (agendaRenderedCount < agendaAllDates.length) {
-      html += `<div class="agenda-load-more">아래로 스크롤하면 이전 기록을 불러옵니다 (${agendaRenderedCount}/${agendaAllDates.length}일)</div>`;
+      const loader = document.createElement('div');
+      loader.className = 'agenda-load-more';
+      loader.textContent = `아래로 스크롤하면 이전 기록을 불러옵니다 (${agendaRenderedCount}/${agendaAllDates.length}일)`;
+      wrap.appendChild(loader);
     }
-
-    temp.innerHTML = html;
-    bindAgendaEvents(temp);
-    while (temp.firstChild) frag.appendChild(temp.firstChild);
-    wrap.appendChild(frag);
   }
 
   function bindAgendaEvents(rootEl) {
@@ -2323,9 +2412,10 @@
       () => stepCalendarMonth(-1)   // swipe right -> previous month
     );
 
-    // Infinite scroll for all-history Agenda list
+    // Infinite scroll + sticky month header summary sync for Agenda list
     const agendaWrap = document.getElementById('calendarAgendaArea');
     agendaWrap.addEventListener('scroll', () => {
+      syncAgendaActiveMonth();
       if (agendaWrap.scrollTop + agendaWrap.clientHeight >= agendaWrap.scrollHeight - 160) {
         appendNextAgendaBatch();
       }
@@ -2494,6 +2584,7 @@
       if (parsed.store) store = parsed.store;
       if (parsed.settings) settings = Object.assign(settings, parsed.settings);
       normalizeSessionTimestamps();
+      normalizeDayDurations();
       saveStore();
       saveSettings();
       applyTheme();
@@ -3062,6 +3153,7 @@
         );
 
         normalizeSessionTimestamps();
+        normalizeDayDurations();
 
         const mPayload = mDoc.exists ? mDoc.data()?.payload : '';
         if (typeof mPayload === 'string' && mPayload) {
@@ -3263,6 +3355,7 @@
     }
     applyTheme();
     normalizeSessionTimestamps();
+    normalizeDayDurations();
     initStaticBadgeIcons();
     bindEvents();
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {

@@ -1003,11 +1003,44 @@ body[data-view="calendar"] .hc-banner {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 2px 16px;
+  padding: 0 2px 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
   touch-action: pan-y;
+}
+
+.agenda-month-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agenda-month-header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 2px 6px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.agenda-month-header-pill {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--blue-deep);
+  background: var(--soft);
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+.agenda-month-days {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .agenda-month-divider {
