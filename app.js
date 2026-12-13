@@ -1655,7 +1655,13 @@
             } else if (lastKnownUserLoc) {
               updateUserLocationMarker(lastKnownUserLoc[0], lastKnownUserLoc[1], lastKnownUserLoc[2], true);
             } else {
-              locateUser(true);
+              const latestRoute = store.sessions.find((s) => s.route && s.route.length > 1);
+              if (latestRoute) {
+                selectRouteOnMap(latestRoute.id);
+              } else {
+                document.getElementById('mapSelectedInfo').textContent =
+                  '저장된 경로를 선택하거나 우측 상단 [내 위치]를 눌러 현재 위치를 확인하세요.';
+              }
             }
             setTimeout(() => refreshMapLayout(Boolean(selectedRouteId)), 150);
           } catch (e) {
@@ -1791,9 +1797,16 @@
 
     if (selectedRouteId) {
       selectRouteOnMap(selectedRouteId);
-      locateUser(false); // also show blue current-location dot
     } else {
-      locateUser(true); // focus on current location first!
+      const latestRoute = store.sessions.find((s) => s.route && s.route.length > 1);
+      if (latestRoute) {
+        selectRouteOnMap(latestRoute.id);
+      } else if (lastKnownUserLoc) {
+        updateUserLocationMarker(lastKnownUserLoc[0], lastKnownUserLoc[1], lastKnownUserLoc[2], true);
+      } else {
+        document.getElementById('mapSelectedInfo').textContent =
+          '저장된 경로를 선택하거나 우측 상단 [내 위치]를 눌러 현재 위치를 확인하세요.';
+      }
     }
   }
 
@@ -2288,7 +2301,6 @@
         } else if (target === 'map' && currentTab === 'map') {
           selectedRouteId = null;
           clearMapRouteOverlays();
-          locateUser(true);
         }
         switchTab(target);
       });
