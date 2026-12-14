@@ -20,12 +20,16 @@
     MIN_TIME_DELTA_SEC: 0.5,      // Minimum time delta (s) to prevent div-by-zero
 
     // 2. Post-processing (despike, Kalman smoothing, RDP simplification)
-    SPIKE_JUMP_METERS: 28.0,      // Single-point bounce threshold for saved raw routes
-    SPIKE_BYPASS_RATIO: 2.2,      // (d(prev,cur)+d(cur,next)) / d(prev,next) >= ratio -> spike
-    KALMAN_Q_METERS_PER_SEC: 1.5, // Process noise (higher = follows turns tighter)
-    KALMAN_MEASUREMENT_ACC_M: 8.0,// Assumed measurement noise (m) for saved routes
-    MOVING_AVG_WINDOW: 3,         // Optional moving average window size (odd >= 3)
-    RDP_EPSILON_METERS: 2.5       // Ramer-Douglas-Peucker tolerance (2~3m)
+    SPIKE_JUMP_METERS: 24.0,      // Single-point bounce threshold for saved raw routes
+    SPIKE_BYPASS_RATIO: 2.1,      // (d(prev,cur)+d(cur,next)) / d(prev,next) >= ratio -> spike
+    EXCURSION_MAX_WINDOW: 5,      // Multi-point bounce window (2~5 consecutive drifted points)
+    EXCURSION_MIN_PATH_M: 22.0,   // Minimum detour path length to consider as off-road bounce
+    EXCURSION_MAX_DIRECT_M: 20.0, // Maximum start-to-end distance for bounce collapse
+    EXCURSION_RATIO: 2.5,         // pathLen / directDist >= ratio -> collapse bounce
+    KALMAN_Q_METERS_PER_SEC: 1.3, // Process noise (slightly smoother for urban walking)
+    KALMAN_MEASUREMENT_ACC_M: 9.0,// Assumed measurement noise (m) for saved routes
+    MOVING_AVG_WINDOW: 3,         // Light moving average window size (odd >= 3)
+    RDP_EPSILON_METERS: 3.5       // Ramer-Douglas-Peucker tolerance (3~4m for clean urban roads)
   });
 
   const EARTH_RADIUS_M = 6371000;
@@ -142,15 +146,49 @@
   }
 
   /**
-   * Remove obvious single-point GPS bounce spikes from saved routes (apartment/building reflections).
+   * Remove single-point and short multi-point (2~5 pts) GPS bounce excursions
+   * caused by crosswalk stops or apartment/building reflections.
    */
   function despikeSavedRoute(coords) {
     if (coords.length < 3) return coords.slice();
-    const out = [coords[0]];
-    for (let i = 1; i < coords.length - 1; i++) {
+
+    // Pass 1: Collapse short multi-point out-and-back excursions (e.g. crosswalk wait / apartment bounce)
+    const maxWin = GPS_FILTER_CONFIG.EXCURSION_MAX_WINDOW;
+    const pass1 = [];
+    let i = 0;
+    while (i < coords.length) {
+      pass1.push(coords[i]);
+      let jumpedTo = -1;
+      const maxJ = Math.min(coords.length - 1, i + maxWin);
+      for (let j = maxJ; j >= i + 2; j--) {
+        let pathLen = 0;
+        for (let k = i; k < j; k++) {
+          pathLen += haversineMeters(coords[k][0], coords[k][1], coords[k + 1][0], coords[k + 1][1]);
+        }
+        const direct = haversineMeters(coords[i][0], coords[i][1], coords[j][0], coords[j][1]);
+        if (
+          pathLen >= GPS_FILTER_CONFIG.EXCURSION_MIN_PATH_M &&
+          direct <= GPS_FILTER_CONFIG.EXCURSION_MAX_DIRECT_M &&
+          pathLen / Math.max(1, direct) >= GPS_FILTER_CONFIG.EXCURSION_RATIO
+        ) {
+          jumpedTo = j;
+          break;
+        }
+      }
+      if (jumpedTo !== -1) {
+        i = jumpedTo;
+      } else {
+        i++;
+      }
+    }
+
+    // Pass 2: Single-point spike removal
+    if (pass1.length < 3) return pass1;
+    const out = [pass1[0]];
+    for (let idx = 1; idx < pass1.length - 1; idx++) {
       const prev = out[out.length - 1];
-      const cur = coords[i];
-      const next = coords[i + 1];
+      const cur = pass1[idx];
+      const next = pass1[idx + 1];
       const d1 = haversineMeters(prev[0], prev[1], cur[0], cur[1]);
       const d2 = haversineMeters(cur[0], cur[1], next[0], next[1]);
       const dDirect = haversineMeters(prev[0], prev[1], next[0], next[1]);
@@ -163,7 +201,7 @@
         out.push(cur);
       }
     }
-    out.push(coords[coords.length - 1]);
+    out.push(pass1[pass1.length - 1]);
     return out;
   }
 
@@ -300,9 +338,10 @@
     const coords = normalizeCoords(rawRoute);
     if (coords.length < 3) return coords;
     const despiked = despikeSavedRoute(coords);
-    const smoothed = kalmanSmoothRoute(despiked);
-    const simplified = rdpSimplifyRoute(smoothed, GPS_FILTER_CONFIG.RDP_EPSILON_METERS);
-    return simplified.length >= 2 ? simplified : smoothed;
+    const kalman = kalmanSmoothRoute(despiked);
+    const averaged = movingAverageRoute(kalman, GPS_FILTER_CONFIG.MOVING_AVG_WINDOW);
+    const simplified = rdpSimplifyRoute(averaged, GPS_FILTER_CONFIG.RDP_EPSILON_METERS);
+    return simplified.length >= 2 ? simplified : averaged;
   }
 
   /**

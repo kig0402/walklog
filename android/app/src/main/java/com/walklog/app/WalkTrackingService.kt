@@ -149,10 +149,11 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
         try {
             locationManager?.let { lm ->
+                // Prefer pure GPS_PROVIDER to avoid Wi-Fi/cell tower jumps around apartments & shops;
+                // only fall back to NETWORK_PROVIDER if GPS is disabled.
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, MIN_DISTANCE_METERS.toFloat(), this)
-                }
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                     lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4500L, 5f, this)
                 }
             }
