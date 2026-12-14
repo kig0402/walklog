@@ -165,6 +165,47 @@
     if (changed) saveStore();
   }
 
+  function normalizeGpsSessionDistances() {
+    const gps = window.WalkLogGpsFilter;
+    if (!gps || !Array.isArray(store.sessions)) return;
+    let changed = false;
+    const inflatedDeltaByDate = {};
+
+    store.sessions.forEach((s) => {
+      if (!s || s.source !== 'gps' || !Array.isArray(s.route) || s.route.length < 2) return;
+      const smoothed = gps.processRouteForDisplay(s.route);
+      if (smoothed.length < 2) return;
+      const smoothedDistKm = Number((gps.calculateRouteDistanceMeters(smoothed) / 1000).toFixed(2));
+      const oldDistKm = Number(s.distanceKm || 0);
+      if (smoothedDistKm > 0 && Math.abs(oldDistKm - smoothedDistKm) >= 0.05) {
+        s.distanceKm = smoothedDistKm;
+        changed = true;
+        if (s.date && oldDistKm > smoothedDistKm) {
+          inflatedDeltaByDate[s.date] = (inflatedDeltaByDate[s.date] || 0) + (oldDistKm - smoothedDistKm);
+        }
+      }
+    });
+
+    Object.keys(inflatedDeltaByDate).forEach((dateKey) => {
+      const d = store.days[dateKey];
+      if (!d || d.source === 'manual') return;
+      const delta = inflatedDeltaByDate[dateKey];
+      const estFromSteps = estimateDistanceKm(d.steps || 0);
+      const daySessDist = store.sessions
+        .filter((s) => s && s.date === dateKey)
+        .reduce((acc, s) => acc + Number(s.distanceKm || 0), 0);
+      const reduced = Math.max(0, Number(((Number(d.distanceKm || 0)) - delta).toFixed(2)));
+      const floorDist = Math.max(Number(daySessDist.toFixed(2)), estFromSteps > 0 ? Number((estFromSteps * 0.85).toFixed(2)) : 0);
+      const nextDist = Number(Math.max(reduced, floorDist).toFixed(2));
+      if (nextDist !== Number(d.distanceKm || 0)) {
+        d.distanceKm = nextDist;
+        changed = true;
+      }
+    });
+
+    if (changed) saveStore();
+  }
+
   function parseDateKey(key) {
     const [y, m, d] = key.split('-').map(Number);
     return new Date(y, m - 1, d);
@@ -2667,6 +2708,7 @@
       if (parsed.settings) settings = Object.assign(settings, parsed.settings);
       normalizeSessionTimestamps();
       normalizeDayDurations();
+      normalizeGpsSessionDistances();
       saveStore();
       saveSettings();
       applyTheme();
@@ -3236,6 +3278,7 @@
 
         normalizeSessionTimestamps();
         normalizeDayDurations();
+        normalizeGpsSessionDistances();
 
         const mPayload = mDoc.exists ? mDoc.data()?.payload : '';
         if (typeof mPayload === 'string' && mPayload) {
@@ -3438,6 +3481,7 @@
     applyTheme();
     normalizeSessionTimestamps();
     normalizeDayDurations();
+    normalizeGpsSessionDistances();
     initStaticBadgeIcons();
     bindEvents();
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {
