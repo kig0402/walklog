@@ -726,22 +726,31 @@
           ? incomingRoute
           : (prev && Array.isArray(prev.route) && prev.route.length > 1 ? prev.route : []);
 
-        const distVal = Number((s.distanceKm || prev?.distanceKm || 0).toFixed(2));
+        const prevHasRoute = prev && Array.isArray(prev.route) && prev.route.length > 1;
+        let distVal = Number((s.distanceKm || prev?.distanceKm || 0).toFixed(2));
         let stepVal = Number(s.steps || prev?.steps || 0);
+        let durVal = Number(s.durationMin || prev?.durationMin || 0);
         // Guard against Health Connect hourly-bucket clipping (e.g. 3.75km showing only 406 steps)
         if (distVal >= 0.2 && stepVal < distVal * 900) {
           stepVal = Math.round((distVal * 1000) / 0.70);
         }
+        // If this Health Connect session already absorbed a fuller live GPS walk, never downgrade its stats/title
+        if (prevHasRoute) {
+          stepVal = Math.max(stepVal, Number(prev.steps || 0));
+          distVal = Math.max(distVal, Number(prev.distanceKm || 0));
+          durVal = Math.max(durVal, Number(prev.durationMin || 0));
+        }
+        const prevTitle = prev?.title && prev.title !== '삼성 건강 걷기' && prev.title !== '걷기 운동' ? prev.title : '';
 
         sessionById.set(s.id, {
           id: s.id,
           date: s.date,
           startTime: s.startTime,
           endTime: s.endTime,
-          title: s.title || prev?.title || '걷기 운동',
+          title: (prevHasRoute && prevTitle) ? prevTitle : (s.title || prev?.title || '걷기 운동'),
           steps: stepVal,
           distanceKm: distVal,
-          durationMin: s.durationMin || prev?.durationMin || 0,
+          durationMin: durVal,
           source: 'health_connect',
           route: keptRoute,
           consentRequired: keptRoute.length > 1 ? false : !!s.consentRequired
@@ -3313,6 +3322,7 @@
 
       const isFirstSyncForUid = localStorage.getItem(FB_SYNCED_UID_KEY) !== fbUser.uid;
       const shouldMergeLocal = (isFirstSyncForUid || fbPendingSync) && !settings.demoLoaded;
+      let localRoutePreserved = false;
 
       fbApplyingRemote = true;
       try {
@@ -3347,6 +3357,7 @@
           const cldRoute = Array.isArray(cld.route) ? cld.route : [];
           const locRoute = loc && Array.isArray(loc.route) ? loc.route : [];
           const bestRoute = locRoute.length > cldRoute.length ? locRoute : cldRoute;
+          if (locRoute.length > cldRoute.length) localRoutePreserved = true;
           mergedSessMap.set(id, {
             ...cld,
             route: bestRoute,
@@ -3402,8 +3413,8 @@
       try { localStorage.setItem(FB_SYNCED_UID_KEY, fbUser.uid); } catch {}
       if (forceRender) renderAll();
 
-      // Upload only if there are local-only records, pending edits, or pending deletes
-      if (shouldMergeLocal || fbPendingDeleted.size > 0) {
+      // Upload only if there are local-only records, pending edits, pending deletes, or preserved local GPS routes
+      if (shouldMergeLocal || fbPendingDeleted.size > 0 || localRoutePreserved) {
         await pushDiffToFirebase(true);
       } else {
         const tStr = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
