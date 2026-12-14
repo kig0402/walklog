@@ -206,6 +206,84 @@
     if (changed) saveStore();
   }
 
+  function deduplicateOverlappingSessions() {
+    if (!Array.isArray(store.sessions) || store.sessions.length < 2) return;
+    const MARGIN_MS = 15 * 60 * 1000; // ±15 minutes overlap tolerance
+    const toMs = (iso) => {
+      if (!iso) return NaN;
+      const t = new Date(iso).getTime();
+      return Number.isFinite(t) ? t : NaN;
+    };
+    const getWindow = (s) => {
+      const st = toMs(s.startTime);
+      const en = toMs(s.endTime);
+      if (Number.isFinite(st)) {
+        const endVal = Number.isFinite(en) && en >= st
+          ? en
+          : st + Math.max(1, Number(s.durationMin || 15)) * 60000;
+        return [st, endVal];
+      }
+      return [NaN, NaN];
+    };
+
+    const hcSessions = store.sessions.filter(
+      (s) => s && s.source === 'health_connect' && !String(s.id || '').startsWith('demo-')
+    );
+    const gpsSessions = store.sessions.filter(
+      (s) => s && (s.source === 'gps' || s.source === 'gpx') && !String(s.id || '').startsWith('demo-')
+    );
+    if (hcSessions.length === 0 || gpsSessions.length === 0) return;
+
+    const removedIds = new Set();
+    let changed = false;
+
+    gpsSessions.forEach((gpsSess) => {
+      const [gStart, gEnd] = getWindow(gpsSess);
+      const match = hcSessions.find((hc) => {
+        if (hc.date !== gpsSess.date) return false;
+        const [hStart, hEnd] = getWindow(hc);
+        if (Number.isFinite(gStart) && Number.isFinite(hStart)) {
+          const overlaps = gStart <= hEnd + MARGIN_MS && hStart <= gEnd + MARGIN_MS;
+          const closeStart = Math.abs(gStart - hStart) <= MARGIN_MS;
+          return overlaps || closeStart;
+        }
+        return false;
+      });
+
+      if (!match) return;
+
+      // Merge GPS route & details into the Health Connect session so future syncs match by ID cleanly
+      const hcRoute = Array.isArray(match.route) ? match.route : [];
+      const gpsRoute = Array.isArray(gpsSess.route) ? gpsSess.route : [];
+      if (gpsRoute.length > hcRoute.length) {
+        match.route = gpsRoute;
+        match.consentRequired = false;
+      }
+      if ((!match.title || match.title === '삼성 건강 걷기' || match.title === '걷기 운동') && gpsSess.title) {
+        match.title = gpsSess.title;
+      }
+      match.steps = Math.max(Number(match.steps || 0), Number(gpsSess.steps || 0));
+      if (!match.distanceKm || match.distanceKm <= 0) {
+        match.distanceKm = Number(gpsSess.distanceKm || 0);
+      }
+      match.durationMin = Math.max(Number(match.durationMin || 0), Number(gpsSess.durationMin || 0));
+
+      if (selectedRouteId === gpsSess.id) {
+        selectedRouteId = match.id;
+      }
+      removedIds.add(gpsSess.id);
+      if (typeof markSessionDeletedForCloud === 'function') {
+        markSessionDeletedForCloud(gpsSess.id);
+      }
+      changed = true;
+    });
+
+    if (changed) {
+      store.sessions = store.sessions.filter((s) => s && !removedIds.has(s.id));
+      saveStore();
+    }
+  }
+
   function parseDateKey(key) {
     const [y, m, d] = key.split('-').map(Number);
     return new Date(y, m - 1, d);
@@ -670,6 +748,7 @@
       store.sessions = Array.from(sessionById.values()).sort((a, b) =>
         (b.startTime || b.date).localeCompare(a.startTime || a.date)
       );
+      deduplicateOverlappingSessions();
 
       // Ensure each day's total steps/distance is never lower than its recorded walk sessions
       const sessTotalsByDate = {};
@@ -2155,12 +2234,13 @@
 
     liveWalk.active = false;
     livePolyline = null;
+    selectedRouteId = sessionId;
+    deduplicateOverlappingSessions();
     saveStore();
 
     document.getElementById('liveWalkOverlay').classList.add('hidden');
     document.getElementById('liveFloatingPill').classList.add('hidden');
     showToast(`산책 기록 저장 완료! (${distKm} km, ${formatNumber(steps)}보)`);
-    selectedRouteId = sessionId;
     todayViewOffset = 0;
     renderAll();
   }
@@ -2709,6 +2789,7 @@
       normalizeSessionTimestamps();
       normalizeDayDurations();
       normalizeGpsSessionDistances();
+      deduplicateOverlappingSessions();
       saveStore();
       saveSettings();
       applyTheme();
@@ -3279,6 +3360,7 @@
         normalizeSessionTimestamps();
         normalizeDayDurations();
         normalizeGpsSessionDistances();
+        deduplicateOverlappingSessions();
 
         const mPayload = mDoc.exists ? mDoc.data()?.payload : '';
         if (typeof mPayload === 'string' && mPayload) {
@@ -3482,6 +3564,7 @@
     normalizeSessionTimestamps();
     normalizeDayDurations();
     normalizeGpsSessionDistances();
+    deduplicateOverlappingSessions();
     initStaticBadgeIcons();
     bindEvents();
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {
