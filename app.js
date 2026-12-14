@@ -275,6 +275,9 @@
       if (typeof markSessionDeletedForCloud === 'function') {
         markSessionDeletedForCloud(gpsSess.id);
       }
+      if (typeof setFbPendingSync === 'function') {
+        setFbPendingSync(true);
+      }
       changed = true;
     });
 
@@ -3160,9 +3163,12 @@
   }
 
   function scheduleFirebaseSync() {
-    if (!fbReady || !fbUser || fbApplyingRemote) return;
-    if (settings.demoLoaded) return;
-    setFbPendingSync(true);
+    if (fbApplyingRemote || settings.demoLoaded) return;
+    const hasSyncedAccount = Boolean(fbUser || localStorage.getItem(FB_SYNCED_UID_KEY));
+    if (hasSyncedAccount) {
+      setFbPendingSync(true);
+    }
+    if (!fbReady || !fbUser) return;
     clearTimeout(fbSyncTimer);
     fbSyncTimer = setTimeout(() => {
       fbSyncTimer = null;
@@ -3331,8 +3337,22 @@
         }
         store.days = mergedDays;
 
-        // Apply server sessions; merge local only on first login or offline pending edits (respecting tombstones)
-        const mergedSessMap = new Map(srvSessionsMap);
+        // Apply server sessions; always protect existing local GPS routes from being overwritten by empty server routes
+        const localById = new Map(
+          (store.sessions || []).filter((s) => s && s.id).map((s) => [s.id, s])
+        );
+        const mergedSessMap = new Map();
+        srvSessionsMap.forEach((cld, id) => {
+          const loc = localById.get(id);
+          const cldRoute = Array.isArray(cld.route) ? cld.route : [];
+          const locRoute = loc && Array.isArray(loc.route) ? loc.route : [];
+          const bestRoute = locRoute.length > cldRoute.length ? locRoute : cldRoute;
+          mergedSessMap.set(id, {
+            ...cld,
+            route: bestRoute,
+            consentRequired: bestRoute.length > 1 ? false : Boolean(cld.consentRequired)
+          });
+        });
         fbPendingDeleted.forEach((delId) => mergedSessMap.delete(delId));
         if (shouldMergeLocal) {
           (store.sessions || []).forEach((loc) => {
@@ -3564,7 +3584,6 @@
     normalizeSessionTimestamps();
     normalizeDayDurations();
     normalizeGpsSessionDistances();
-    deduplicateOverlappingSessions();
     initStaticBadgeIcons();
     bindEvents();
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {
