@@ -720,10 +720,17 @@
     try {
       const snap = typeof payload === 'string' ? JSON.parse(payload) : payload;
       if (!snap) return;
-      if (Array.isArray(snap.points) && snap.points.length >= liveWalk.points.length) {
-        liveWalk.points = snap.points;
+      const gps = window.WalkLogGpsFilter;
+      if (Array.isArray(snap.points) && snap.points.length > 0) {
+        const cleaned = gps ? gps.filterLiveTrack(snap.points) : snap.points;
+        if (cleaned.length >= liveWalk.points.length) {
+          liveWalk.points = cleaned;
+        }
       }
-      if (typeof snap.distanceM === 'number' && snap.distanceM >= liveWalk.distanceM) {
+      if (gps && liveWalk.points.length > 1) {
+        const smoothed = gps.processRouteForDisplay(liveWalk.points);
+        liveWalk.distanceM = gps.calculateRouteDistanceMeters(smoothed);
+      } else if (typeof snap.distanceM === 'number' && snap.distanceM >= liveWalk.distanceM) {
         liveWalk.distanceM = snap.distanceM;
       }
       if (typeof snap.steps === 'number' && snap.steps >= liveWalk.steps) {
@@ -1243,8 +1250,12 @@
 
   function renderRouteThumbSvg(route) {
     if (!Array.isArray(route) || route.length < 2) return '';
+    const displayRoute = window.WalkLogGpsFilter
+      ? window.WalkLogGpsFilter.processRouteForDisplay(route)
+      : route;
+    if (!displayRoute || displayRoute.length < 2) return '';
     let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
-    for (const pt of route) {
+    for (const pt of displayRoute) {
       if (pt[0] < minLat) minLat = pt[0];
       if (pt[0] > maxLat) maxLat = pt[0];
       if (pt[1] < minLng) minLng = pt[1];
@@ -1259,7 +1270,7 @@
     const offsetX = pad + (inner - lngSpan * scale) / 2;
     const offsetY = pad + (inner - latSpan * scale) / 2;
 
-    const coords = route.map((pt) => {
+    const coords = displayRoute.map((pt) => {
       const x = offsetX + (pt[1] - minLng) * scale;
       const y = size - (offsetY + (pt[0] - minLat) * scale);
       return [Number(x.toFixed(1)), Number(y.toFixed(1))];
@@ -1585,8 +1596,13 @@
 
   function drawLiveWalkPolyline(points) {
     if (!points || points.length < 2) return;
+    const displayPts = window.WalkLogGpsFilter
+      ? window.WalkLogGpsFilter.processRouteForDisplay(points)
+      : points.map((p) => [p.lat, p.lng]);
+    if (displayPts.length < 2) return;
+
     if (mapProvider === 'kakao' && kakaoMap && window.kakao?.maps) {
-      const path = points.map((p) => new window.kakao.maps.LatLng(p.lat, p.lng));
+      const path = displayPts.map((pt) => new window.kakao.maps.LatLng(pt[0], pt[1]));
       if (!kakaoLivePolyline) {
         clearMapRouteOverlays();
         kakaoLivePolyline = new window.kakao.maps.Polyline({
@@ -1604,12 +1620,11 @@
       return;
     }
     if (map && routeLayerGroup) {
-      const latlngs = points.map((p) => [p.lat, p.lng]);
       if (!livePolyline) {
         routeLayerGroup.clearLayers();
-        livePolyline = L.polyline(latlngs, { color: '#2d7ff9', weight: 5 }).addTo(routeLayerGroup);
+        livePolyline = L.polyline(displayPts, { color: '#2d7ff9', weight: 5 }).addTo(routeLayerGroup);
       } else {
-        livePolyline.setLatLngs(latlngs);
+        livePolyline.setLatLngs(displayPts);
       }
     }
   }
@@ -1833,9 +1848,18 @@
     selectedRouteId = sessionId;
     initMapIfNeeded();
 
-    const latlngs = s.route.map((pt) => [pt[0], pt[1]]);
+    // Non-destructive post-processing (despike + Kalman smooth + RDP simplify)
+    const gps = window.WalkLogGpsFilter;
+    const latlngs = gps
+      ? gps.processRouteForDisplay(s.route)
+      : s.route.map((pt) => [pt[0], pt[1]]);
+    if (latlngs.length < 2) return;
+
+    const displayDistKm = (s.source === 'gps' && gps)
+      ? Number((gps.calculateRouteDistanceMeters(latlngs) / 1000).toFixed(2))
+      : Number((s.distanceKm || 0).toFixed(2));
     document.getElementById('mapSelectedInfo').innerHTML =
-      `<strong>${escapeHtml(s.title)}</strong> · ${s.date} · ${(s.distanceKm || 0).toFixed(2)} km · ${s.durationMin || 0}분 (${latlngs.length} GPS 포인트)`;
+      `<strong>${escapeHtml(s.title)}</strong> · ${s.date} · ${displayDistKm.toFixed(2)} km · ${s.durationMin || 0}분 (${latlngs.length} 보정 포인트)`;
 
     if (mapProvider === 'kakao' && kakaoMap && window.kakao?.maps) {
       clearMapRouteOverlays();
@@ -1976,17 +2000,40 @@
   }
 
   function handleNewGpsPoint(lat, lng, accuracy) {
-    if (accuracy && accuracy > 60) return;
-    const prev = liveWalk.points[liveWalk.points.length - 1];
-    if (prev) {
-      const d = haversineMeters(prev.lat, prev.lng, lat, lng);
-      if (d < 3) return;
-      liveWalk.distanceM += d;
-      if (!isNative()) {
-        liveWalk.steps = Math.round(liveWalk.distanceM / STRIDE_METERS);
+    const gps = window.WalkLogGpsFilter;
+    const now = Date.now();
+    const prev = liveWalk.points[liveWalk.points.length - 1] || null;
+    const nextPt = { lat, lng, ts: now, accuracy };
+
+    if (gps) {
+      const check = gps.isValidLivePoint(prev, nextPt);
+      if (!check.valid) {
+        if (check.reason === 'low_accuracy') {
+          document.getElementById('liveGpsStatus').textContent =
+            `GPS 신호 보정 중 (정확도 ±${Math.round(accuracy || 0)}m · 기준 <${gps.CONFIG.MAX_ACCURACY_METERS}m)`;
+        }
+        return;
       }
+      liveWalk.points.push(nextPt);
+      if (liveWalk.points.length > 1) {
+        const smoothed = gps.processRouteForDisplay(liveWalk.points);
+        liveWalk.distanceM = gps.calculateRouteDistanceMeters(smoothed);
+      }
+    } else {
+      if (accuracy && accuracy >= 20) return;
+      if (prev) {
+        const d = haversineMeters(prev.lat, prev.lng, lat, lng);
+        if (d < 4) return;
+        const dtSec = Math.max(0.5, (now - (prev.ts || now)) / 1000);
+        if (d / dtSec >= 4.0) return;
+        liveWalk.distanceM += d;
+      }
+      liveWalk.points.push(nextPt);
     }
-    liveWalk.points.push({ lat, lng, ts: Date.now() });
+
+    if (!isNative()) {
+      liveWalk.steps = Math.round(liveWalk.distanceM / STRIDE_METERS);
+    }
     document.getElementById('liveGpsStatus').textContent = `GPS 연결됨 (정확도 ±${Math.round(accuracy || 10)}m)`;
     updateLiveUI();
 
@@ -2024,9 +2071,15 @@
       try { window.WalkLogNative.stopLiveTracking(); } catch {}
     }
 
+    const gps = window.WalkLogGpsFilter;
+    const rawRoute = liveWalk.points.map((p) => [p.lat, p.lng]);
+    const finalDistM = (gps && rawRoute.length > 1)
+      ? gps.calculateRouteDistanceMeters(gps.processRouteForDisplay(rawRoute))
+      : liveWalk.distanceM;
+
     const durMin = Math.max(1, Math.round(liveWalk.elapsedSec / 60));
-    const distKm = Number((liveWalk.distanceM / 1000).toFixed(2));
-    const steps = liveWalk.steps || Math.round(liveWalk.distanceM / STRIDE_METERS);
+    const distKm = Number((finalDistM / 1000).toFixed(2));
+    const steps = liveWalk.steps || Math.round(finalDistM / STRIDE_METERS);
     const startDt = new Date(liveWalk.startTime || Date.now());
     const endDt = new Date();
     const todayKey = toDateKey(startDt);
@@ -2045,7 +2098,7 @@
       distanceKm: distKm,
       durationMin: durMin,
       source: 'gps',
-      route: liveWalk.points.map((p) => [p.lat, p.lng])
+      route: rawRoute
     });
 
     const curDay = store.days[todayKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '' };

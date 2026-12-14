@@ -37,6 +37,12 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         const val ACTION_PAUSE = "com.walklog.app.ACTION_PAUSE_WALK"
         const val ACTION_RESUME = "com.walklog.app.ACTION_RESUME_WALK"
 
+        // Tunable GPS collection filter constants (aligned with web gpsFilter.js)
+        const val MAX_ACCURACY_METERS = 20f     // Reject low-confidence points (>= 20m)
+        const val MAX_SPEED_MPS = 4.0           // Reject spikes/teleports (>= 4.0 m/s, ~14.4 km/h)
+        const val MIN_DISTANCE_METERS = 4.0     // Reject stationary drift (< 4m)
+        const val MIN_TIME_DELTA_SEC = 0.5      // Floor for time delta (s)
+
         @Volatile var isRunning: Boolean = false
         @Volatile var isPaused: Boolean = false
         @Volatile var startTimeMs: Long = 0L
@@ -144,7 +150,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         try {
             locationManager?.let { lm ->
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 3f, this)
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, MIN_DISTANCE_METERS.toFloat(), this)
                 }
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                     lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4500L, 5f, this)
@@ -172,7 +178,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
     override fun onLocationChanged(location: Location) {
         if (!isRunning || isPaused) return
-        if (location.accuracy > 60f) return
+        if (!location.hasAccuracy() || location.accuracy <= 0f || location.accuracy >= MAX_ACCURACY_METERS) return
 
         lastAccuracy = location.accuracy
         val lat = location.latitude
@@ -187,7 +193,9 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 added = true
             } else {
                 val d = haversineMeters(prev[0], prev[1], lat, lng)
-                if (d >= 3.0) {
+                val dtSec = ((now - prev[2].toLong()) / 1000.0).coerceAtLeast(MIN_TIME_DELTA_SEC)
+                val speedMps = d / dtSec
+                if (d >= MIN_DISTANCE_METERS && speedMps < MAX_SPEED_MPS) {
                     distanceMeters += d
                     points.add(doubleArrayOf(lat, lng, now.toDouble()))
                     added = true
