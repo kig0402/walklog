@@ -705,6 +705,17 @@
     updateLiveUI();
   };
 
+  window.onNativeAutoStartWalk = function () {
+    todayViewOffset = 0;
+    switchTab('today');
+    if (!liveWalk.active) {
+      startLiveWalk();
+    } else {
+      document.getElementById('liveWalkOverlay').classList.remove('hidden');
+      document.getElementById('liveFloatingPill').classList.add('hidden');
+    }
+  };
+
   window.onNativeTrackingSnapshot = function (payload) {
     try {
       const snap = typeof payload === 'string' ? JSON.parse(payload) : payload;
@@ -776,6 +787,12 @@
     document.getElementById('todayDistanceValue').textContent = `${dist.toFixed(2)} km`;
     document.getElementById('todayDurationValue').textContent = `${dur}분`;
     document.getElementById('todayCaloriesValue').textContent = `${formatNumber(cal)} kcal`;
+
+    if (todayViewOffset === 0 && isNative() && window.WalkLogNative.updateWidgetSummary) {
+      try {
+        window.WalkLogNative.updateWidgetSummary(viewKey, Math.round(steps), Number(dist.toFixed(2)), Math.round(dur));
+      } catch {}
+    }
 
     const pct = Math.min(100, Math.round((steps / settings.circleSteps) * 100));
     document.getElementById('todayPercentLabel').textContent = `${pct}% 달성`;

@@ -67,10 +67,17 @@ import java.time.format.DateTimeFormatter
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val ACTION_AUTO_START_WALK = "com.walklog.app.ACTION_AUTO_START_WALK"
+        const val EXTRA_AUTO_START_WALK = "extra_auto_start_walk"
+    }
+
     private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val appUrl = "https://kig0402.github.io/walklog/"
+    private var pendingAutoStartWalk: Boolean = false
+    private var pageFinishedLoaded: Boolean = false
 
     private var healthConnectClient: HealthConnectClient? = null
     @Volatile private var hcAvailable: Boolean = false
@@ -85,7 +92,8 @@ class MainActivity : AppCompatActivity() {
         HealthPermission.getReadPermission(DistanceRecord::class),
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
         HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
-        "android.permission.health.READ_EXERCISE_ROUTES"
+        "android.permission.health.READ_EXERCISE_ROUTES",
+        "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
     )
 
     private val healthPermissionLauncher = registerForActivityResult(
@@ -256,6 +264,15 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                     return true
                 }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    pageFinishedLoaded = true
+                    if (pendingAutoStartWalk) {
+                        pendingAutoStartWalk = false
+                        evalJs("window.onNativeAutoStartWalk && window.onNativeAutoStartWalk();")
+                    }
+                }
             }
 
             webChromeClient = object : WebChromeClient() {
@@ -306,7 +323,26 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        if (intent?.getBooleanExtra(EXTRA_AUTO_START_WALK, false) == true ||
+            intent?.action == ACTION_AUTO_START_WALK
+        ) {
+            pendingAutoStartWalk = true
+        }
         webView.loadUrl(appUrl)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_AUTO_START_WALK, false) ||
+            intent.action == ACTION_AUTO_START_WALK
+        ) {
+            if (pageFinishedLoaded) {
+                evalJs("window.onNativeAutoStartWalk && window.onNativeAutoStartWalk();")
+            } else {
+                pendingAutoStartWalk = true
+            }
+        }
     }
 
     override fun onResume() {
@@ -558,6 +594,19 @@ class MainActivity : AppCompatActivity() {
                     daysArr.put(dObj)
                 }
 
+                // Mirror today's synced Samsung Health stats directly to home screen widget
+                val todayKey = today.toString()
+                val todayEntry = dayMap[todayKey]
+                if (todayEntry != null) {
+                    val tSteps = (todayEntry["steps"] as? Long) ?: 0L
+                    val tDist = (todayEntry["distanceKm"] as? Double) ?: ((tSteps * 0.72) / 1000.0)
+                    val tDur = ((todayEntry["durationMin"] as? Int) ?: 0).let {
+                        if (it > 0) it else (tSteps / 105L).toInt()
+                    }
+                    WalkWidgetStore.saveToday(applicationContext, todayKey, tSteps, tDist, tDur)
+                    WalkWidgetProvider.updateAll(applicationContext)
+                }
+
                 val payload = JSONObject()
                 payload.put("days", daysArr)
                 payload.put("sessions", sessionsArr)
@@ -706,6 +755,12 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun exportBackupJson(filename: String, content: String) {
             saveBackupToDownloads(filename, content)
+        }
+
+        @JavascriptInterface
+        fun updateWidgetSummary(date: String, steps: Long, distKm: Double, durationMin: Int) {
+            WalkWidgetStore.saveToday(applicationContext, date, steps, distKm, durationMin)
+            WalkWidgetProvider.updateAll(applicationContext)
         }
 
         @JavascriptInterface
