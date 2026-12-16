@@ -44,7 +44,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="0보"
-                android:textColor="#1C1E21"
+                android:textColor="@color/widget_text_primary"
                 android:textSize="24sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -57,7 +57,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="0.00 km · 0분"
-            android:textColor="#4B5563"
+            android:textColor="@color/widget_text_secondary"
             android:textSize="13.5sp" />
     </LinearLayout>
 
@@ -70,7 +70,7 @@
         android:background="@drawable/widget_btn_refresh"
         android:gravity="center"
         android:text="↻"
-        android:textColor="#374151"
+        android:textColor="@color/widget_refresh_text"
         android:textSize="20sp"
         android:textStyle="bold" />
 
@@ -83,7 +83,7 @@
         android:paddingStart="18dp"
         android:paddingEnd="18dp"
         android:text="▶ 산책"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/widget_walk_text"
         android:textSize="15sp"
         android:textStyle="bold" />
 
