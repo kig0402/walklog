@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.13" />
+  <link rel="stylesheet" href="styles.css?v=2.0.14" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -167,9 +167,15 @@
         </div>
 
         <div class="period-nav">
-          <button id="btnStatPrev" class="cal-nav-btn" aria-label="이전 기간">‹</button>
-          <span id="statPeriodTitle" class="period-title">최근 14일</span>
-          <button id="btnStatNext" class="cal-nav-btn" aria-label="다음 기간">›</button>
+          <div class="period-nav-left">
+            <button id="btnStatPrev" class="cal-nav-btn" aria-label="이전 기간">‹</button>
+            <span id="statPeriodTitle" class="period-title">최근 14일</span>
+            <button id="btnStatNext" class="cal-nav-btn" aria-label="다음 기간">›</button>
+          </div>
+          <button id="btnOpenStatMap" class="btn-stat-map" type="button" title="선택 기간 산책 지도 보기">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span>산책지도</span>
+          </button>
         </div>
 
         <div id="statsSwipeArea" class="stats-swipe-area">
@@ -583,6 +589,40 @@
     </div>
   </div>
 
+  <!-- Stats Cumulative Walk Heatmap Fullscreen Overlay -->
+  <div id="statMapOverlay" class="stat-map-overlay hidden" role="dialog" aria-modal="true" aria-label="기간별 산책 지도">
+    <div class="stat-map-header">
+      <div class="stat-map-nav">
+        <button id="btnStatMapPrev" class="cal-nav-btn" type="button" aria-label="이전">‹</button>
+        <div class="stat-map-title-wrap">
+          <strong id="statMapTitle" class="stat-map-title">산책 지도</strong>
+          <span id="statMapPeriodBadge" class="stat-map-badge">일별</span>
+        </div>
+        <button id="btnStatMapNext" class="cal-nav-btn" type="button" aria-label="다음">›</button>
+      </div>
+      <div class="stat-map-actions">
+        <button id="btnStatMapType" class="map-ctrl-btn hidden" type="button" title="일반지도/위성 전환">위성</button>
+        <button id="btnCloseStatMap" class="map-ctrl-btn" type="button" aria-label="닫기">✕ 닫기</button>
+      </div>
+    </div>
+    <div class="stat-map-body">
+      <div id="statHeatmapCanvas" class="stat-heatmap-canvas"></div>
+      <div id="statMapEmpty" class="stat-map-empty hidden">
+        이 기간에 저장된 GPS 산책 경로가 없습니다.<br/>
+        <small>좌우 화살표(‹ ›)로 다른 날짜·주간·월간을 확인해 보세요.</small>
+      </div>
+    </div>
+    <div class="stat-map-footer">
+      <div id="statMapSummary" class="stat-map-summary">경로를 불러오는 중...</div>
+      <div class="heat-legend" aria-label="중첩 빈도 색상 범례">
+        <span class="heat-legend-item"><i class="heat-dot" style="background:#38bdf8"></i>1회</span>
+        <span class="heat-legend-item"><i class="heat-dot" style="background:#2563eb"></i>2~3회</span>
+        <span class="heat-legend-item"><i class="heat-dot" style="background:#f97316"></i>4~6회</span>
+        <span class="heat-legend-item"><i class="heat-dot" style="background:#dc2626"></i>7회+</span>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
@@ -592,6 +632,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="gpsFilter.js?v=1.0.1"></script>
-  <script src="app.js?v=2.0.26"></script>
+  <script src="app.js?v=2.0.27"></script>
 </body>
 </html>

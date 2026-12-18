@@ -25,6 +25,17 @@
   let todayViewOffset = 0; // 0 = today, -1 = yesterday, -2 = 2 days ago...
   let statPeriod = 'daily';
   let statOffset = 0;
+  let statItems = [];
+  let statSelectedIdx = -1;
+  let statMapProvider = null; // 'kakao' | 'leaflet'
+  let statKakaoMap = null;
+  let statKakaoLoading = false;
+  let statKakaoOverlays = [];
+  let statLeafletMap = null;
+  let statLeafletGroup = null;
+  let statMapIsSkyview = false;
+  let statMapPeriod = 'daily';
+  let statMapAnchorDate = new Date();
   let calYear = new Date().getFullYear();
   let calMonth = new Date().getMonth();
   let calViewMode = settings.calViewMode || 'month'; // 'month' | 'agenda'
@@ -1116,6 +1127,9 @@
         items.push({
           label: `${d.getDate()}일`,
           fullLabel: formatKoreanDate(key),
+          startKey: key,
+          endKey: key,
+          anchorDate: new Date(d.getFullYear(), d.getMonth(), d.getDate()),
           steps,
           dist,
           goalDays: steps >= settings.circleSteps ? 1 : 0,
@@ -1147,6 +1161,9 @@
         items.push({
           label: `${wStart.getMonth() + 1}/${wStart.getDate()}`,
           fullLabel: `${formatShortDate(toDateKey(wStart))} ~ ${formatShortDate(toDateKey(wEnd))} (일평균 ${formatNumber(activeDays ? sumSteps / activeDays : 0)}보)`,
+          startKey: toDateKey(wStart),
+          endKey: toDateKey(wEnd),
+          anchorDate: new Date(wEnd.getFullYear(), wEnd.getMonth(), wEnd.getDate()),
           steps: sumSteps,
           avgSteps: activeDays ? Math.round(sumSteps / activeDays) : 0,
           dist: Number(sumDist.toFixed(2)),
@@ -1179,6 +1196,9 @@
         items.push({
           label: `${mo + 1}월`,
           fullLabel: `${y}년 ${mo + 1}월 (일평균 ${formatNumber(activeDays ? sumSteps / activeDays : 0)}보)`,
+          startKey: `${y}-${String(mo + 1).padStart(2, '0')}-01`,
+          endKey: `${y}-${String(mo + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+          anchorDate: new Date(y, mo, 1),
           steps: sumSteps,
           avgSteps: activeDays ? Math.round(sumSteps / activeDays) : 0,
           dist: Number(sumDist.toFixed(2)),
@@ -1187,6 +1207,9 @@
         });
       }
     }
+
+    statItems = items;
+    statSelectedIdx = items.length - 1;
 
     document.getElementById('statPeriodTitle').textContent = title;
     const totalSteps = items.reduce((a, b) => a + b.steps, 0);
@@ -1298,7 +1321,9 @@
     const tooltip = document.getElementById('chartTooltip');
     container.querySelectorAll('.chart-bar').forEach((bar) => {
       bar.addEventListener('click', () => {
-        const item = series[Number(bar.dataset.idx)];
+        const idx = Number(bar.dataset.idx);
+        statSelectedIdx = idx;
+        const item = series[idx];
         tooltip.textContent = item.tooltip;
         tooltip.classList.remove('hidden');
       });
@@ -2075,6 +2100,360 @@
     setMapFullscreen(!card.classList.contains('map-fullscreen'));
   }
 
+  // ---------------- Stats Cumulative Walk Heatmap Popup (Daily / Weekly / Monthly) ----------------
+  function clearStatMapOverlays() {
+    if (statKakaoOverlays.length > 0) {
+      statKakaoOverlays.forEach((ov) => { try { ov.setMap(null); } catch {} });
+      statKakaoOverlays = [];
+    }
+    if (statLeafletGroup) statLeafletGroup.clearLayers();
+  }
+
+  function getStatMapRange(period, anchorDate) {
+    const d = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate());
+    const today = new Date();
+    const todayClean = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+    if (period === 'daily') {
+      const key = toDateKey(d);
+      return {
+        startKey: key,
+        endKey: key,
+        title: formatKoreanDate(key),
+        badge: '일별',
+        canNext: d < todayClean
+      };
+    }
+
+    if (period === 'weekly') {
+      // Sun..Sat week matching renderStats weekly view
+      const end = new Date(d);
+      end.setDate(d.getDate() + (6 - d.getDay()));
+      const start = new Date(end);
+      start.setDate(end.getDate() - 6);
+      const curWeekEnd = new Date(todayClean);
+      curWeekEnd.setDate(todayClean.getDate() + (6 - todayClean.getDay()));
+      return {
+        startKey: toDateKey(start),
+        endKey: toDateKey(end),
+        title: `${formatShortDate(toDateKey(start))} ~ ${formatShortDate(toDateKey(end))}`,
+        badge: '주간별',
+        canNext: end < curWeekEnd
+      };
+    }
+
+    // monthly
+    const y = d.getFullYear();
+    const m = d.getMonth();
+    const lastDay = new Date(y, m + 1, 0).getDate();
+    const startKey = `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    const endKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    const canNext = y < todayClean.getFullYear() || (y === todayClean.getFullYear() && m < todayClean.getMonth());
+    return {
+      startKey,
+      endKey,
+      title: `${y}년 ${m + 1}월`,
+      badge: '월간별',
+      canNext
+    };
+  }
+
+  function initStatMapIfNeeded(onReady) {
+    if (statMapProvider) {
+      if (onReady) onReady();
+      return;
+    }
+    const container = document.getElementById('statHeatmapCanvas');
+    if (!container) return;
+
+    if (window.kakao && window.kakao.maps) {
+      if (statKakaoLoading) return;
+      statKakaoLoading = true;
+      try {
+        window.kakao.maps.load(() => {
+          statKakaoLoading = false;
+          if (!statMapProvider) {
+            try {
+              statKakaoMap = new window.kakao.maps.Map(container, {
+                center: new window.kakao.maps.LatLng(37.5665, 126.9780),
+                level: 4
+              });
+              const zoomControl = new window.kakao.maps.ZoomControl();
+              statKakaoMap.addControl(zoomControl, window.kakao.maps.ControlPosition.LEFT);
+              statMapProvider = 'kakao';
+              const btnType = document.getElementById('btnStatMapType');
+              if (btnType) btnType.classList.remove('hidden');
+            } catch (e) {
+              console.warn('Stat Kakao Map init failed, falling back to Leaflet:', e);
+              initStatLeafletFallback(container);
+            }
+          }
+          if (onReady) onReady();
+        });
+        return;
+      } catch (e) {
+        statKakaoLoading = false;
+        console.warn('Stat Kakao SDK load error:', e);
+      }
+    }
+
+    initStatLeafletFallback(container);
+    if (onReady) onReady();
+  }
+
+  function initStatLeafletFallback(container) {
+    if (statMapProvider || typeof L === 'undefined') return;
+    statMapProvider = 'leaflet';
+    statLeafletMap = L.map(container, { zoomControl: true }).setView([37.5665, 126.9780], 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(statLeafletMap);
+    statLeafletGroup = L.layerGroup().addTo(statLeafletMap);
+  }
+
+  function renderStatHeatmap() {
+    const range = getStatMapRange(statMapPeriod, statMapAnchorDate);
+    document.getElementById('statMapTitle').textContent = range.title;
+    document.getElementById('statMapPeriodBadge').textContent = range.badge;
+    document.getElementById('btnStatMapNext').disabled = !range.canNext;
+
+    const matched = (store.sessions || []).filter((s) =>
+      s &&
+      !String(s.id || '').startsWith('demo-') &&
+      s.date >= range.startKey &&
+      s.date <= range.endKey &&
+      Array.isArray(s.route) &&
+      s.route.length >= 2
+    );
+
+    const emptyEl = document.getElementById('statMapEmpty');
+    const summaryEl = document.getElementById('statMapSummary');
+
+    initStatMapIfNeeded(() => {
+      clearStatMapOverlays();
+      if (statMapProvider === 'kakao' && statKakaoMap) {
+        statKakaoMap.relayout();
+      } else if (statLeafletMap) {
+        statLeafletMap.invalidateSize({ animate: false });
+      }
+
+      if (matched.length === 0) {
+        emptyEl.classList.remove('hidden');
+        summaryEl.textContent = `${range.title} · GPS 경로 기록 없음`;
+        return;
+      }
+      emptyEl.classList.add('hidden');
+
+      const gps = window.WalkLogGpsFilter;
+      const cellSessionSets = new Map();
+      const processedRoutes = [];
+      let totalDistKm = 0;
+      let totalDurMin = 0;
+
+      // ~30m neighborhood grid cell for walking route overlap counting
+      matched.forEach((sess, sIdx) => {
+        const coords = gps
+          ? gps.processRouteForDisplay(sess.route)
+          : sess.route.map((pt) => [pt[0], pt[1]]);
+        if (coords.length < 2) return;
+        processedRoutes.push(coords);
+        totalDistKm += gps
+          ? gps.calculateRouteDistanceMeters(coords) / 1000
+          : Number(sess.distanceKm || 0);
+        totalDurMin += Number(sess.durationMin || 0);
+
+        for (let i = 0; i < coords.length - 1; i++) {
+          const midLat = (coords[i][0] + coords[i + 1][0]) * 0.5;
+          const midLng = (coords[i][1] + coords[i + 1][1]) * 0.5;
+          const key = `${Math.round(midLat * 3200)}_${Math.round(midLng * 2600)}`;
+          let set = cellSessionSets.get(key);
+          if (!set) {
+            set = new Set();
+            cellSessionSets.set(key, set);
+          }
+          set.add(sIdx);
+        }
+      });
+
+      if (processedRoutes.length === 0) {
+        emptyEl.classList.remove('hidden');
+        summaryEl.textContent = `${range.title} · GPS 경로 기록 없음`;
+        return;
+      }
+
+      // 4-tier thermal density palette (light blue -> cobalt -> orange -> red, matching DriveLog)
+      const TIERS = [
+        { color: '#38bdf8', weight: 4.5, opacity: 0.82 }, // 1회 (연한 파란색)
+        { color: '#2563eb', weight: 5.5, opacity: 0.88 }, // 2~3회 (진한 파란색)
+        { color: '#f97316', weight: 6.5, opacity: 0.92 }, // 4~6회 (주황색)
+        { color: '#dc2626', weight: 7.5, opacity: 0.96 }  // 7회+ (붉은색)
+      ];
+      const getTier = (count) => {
+        if (count >= 7) return 3;
+        if (count >= 4) return 2;
+        if (count >= 2) return 1;
+        return 0;
+      };
+
+      // Group contiguous segments by density tier for crisp rendering & performance
+      const tierPolylines = [[], [], [], []];
+      let maxOverlap = 1;
+      processedRoutes.forEach((coords) => {
+        let curTier = -1;
+        let curRun = [];
+        for (let i = 0; i < coords.length - 1; i++) {
+          const a = coords[i];
+          const b = coords[i + 1];
+          const key = `${Math.round(((a[0] + b[0]) * 0.5) * 3200)}_${Math.round(((a[1] + b[1]) * 0.5) * 2600)}`;
+          const freq = cellSessionSets.get(key)?.size || 1;
+          if (freq > maxOverlap) maxOverlap = freq;
+          const tier = getTier(freq);
+          if (tier !== curTier) {
+            if (curRun.length >= 2) tierPolylines[curTier].push(curRun);
+            curTier = tier;
+            curRun = [a, b];
+          } else {
+            curRun.push(b);
+          }
+        }
+        if (curRun.length >= 2 && curTier >= 0) tierPolylines[curTier].push(curRun);
+      });
+
+      const isDark = settings.theme === 'dark';
+      const casingColor = isDark ? '#0f141c' : '#ffffff';
+
+      if (statMapProvider === 'kakao' && statKakaoMap && window.kakao?.maps) {
+        const km = window.kakao.maps;
+        const bounds = new km.LatLngBounds();
+
+        // 1. Contrast casing underneath all routes
+        processedRoutes.forEach((coords) => {
+          const path = coords.map((p) => {
+            const ll = new km.LatLng(p[0], p[1]);
+            bounds.extend(ll);
+            return ll;
+          });
+          const casing = new km.Polyline({
+            path,
+            strokeWeight: 9,
+            strokeColor: casingColor,
+            strokeOpacity: 0.55,
+            strokeStyle: 'solid'
+          });
+          casing.setMap(statKakaoMap);
+          statKakaoOverlays.push(casing);
+        });
+
+        // 2. Frequency-colored tiers (cool -> hot drawn on top)
+        TIERS.forEach((style, tIdx) => {
+          tierPolylines[tIdx].forEach((run) => {
+            const path = run.map((p) => new km.LatLng(p[0], p[1]));
+            const line = new km.Polyline({
+              path,
+              strokeWeight: style.weight,
+              strokeColor: style.color,
+              strokeOpacity: style.opacity,
+              strokeStyle: 'solid'
+            });
+            line.setMap(statKakaoMap);
+            statKakaoOverlays.push(line);
+          });
+        });
+
+        // If a single route, also show start/end pins
+        if (processedRoutes.length === 1) {
+          const single = processedRoutes[0];
+          const startOv = new km.CustomOverlay({
+            position: new km.LatLng(single[0][0], single[0][1]),
+            content: `<div style="background:#18a957;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">출</div>`,
+            xAnchor: 0.5,
+            yAnchor: 0.5,
+            zIndex: 6
+          });
+          const endOv = new km.CustomOverlay({
+            position: new km.LatLng(single[single.length - 1][0], single[single.length - 1][1]),
+            content: `<div style="background:#e5484d;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)">도</div>`,
+            xAnchor: 0.5,
+            yAnchor: 0.5,
+            zIndex: 6
+          });
+          startOv.setMap(statKakaoMap);
+          endOv.setMap(statKakaoMap);
+          statKakaoOverlays.push(startOv, endOv);
+        }
+
+        statKakaoMap.relayout();
+        statKakaoMap.setBounds(bounds, 40, 40, 40, 40);
+        setTimeout(() => {
+          if (statKakaoMap) {
+            statKakaoMap.relayout();
+            statKakaoMap.setBounds(bounds, 40, 40, 40, 40);
+          }
+        }, 160);
+      } else if (statLeafletMap && statLeafletGroup) {
+        const allCoords = [];
+        processedRoutes.forEach((coords) => {
+          coords.forEach((c) => allCoords.push(c));
+          L.polyline(coords, { color: casingColor, weight: 9, opacity: 0.55 }).addTo(statLeafletGroup);
+        });
+        TIERS.forEach((style, tIdx) => {
+          tierPolylines[tIdx].forEach((run) => {
+            L.polyline(run, { color: style.color, weight: style.weight, opacity: style.opacity }).addTo(statLeafletGroup);
+          });
+        });
+        if (allCoords.length) {
+          statLeafletMap.invalidateSize({ animate: false });
+          statLeafletMap.fitBounds(L.latLngBounds(allCoords), { padding: [32, 32] });
+        }
+      }
+
+      const overlapNote = processedRoutes.length > 1 ? ` · 최대 ${maxOverlap}회 중첩` : '';
+      summaryEl.innerHTML =
+        `총 <strong>${processedRoutes.length}개 산책 경로</strong> · ${totalDistKm.toFixed(2)} km · ${totalDurMin}분${overlapNote}`;
+    });
+  }
+
+  function openStatMapOverlay() {
+    statMapPeriod = statPeriod;
+    const picked = (statSelectedIdx >= 0 && statItems[statSelectedIdx])
+      ? statItems[statSelectedIdx]
+      : statItems[statItems.length - 1];
+    statMapAnchorDate = picked?.anchorDate ? new Date(picked.anchorDate) : new Date();
+
+    const overlay = document.getElementById('statMapOverlay');
+    if (!overlay) return;
+    overlay.classList.remove('hidden');
+    document.body.classList.add('map-fs-open');
+    renderStatHeatmap();
+  }
+
+  function closeStatMapOverlay() {
+    const overlay = document.getElementById('statMapOverlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    overlay.classList.add('hidden');
+    const mapCard = document.getElementById('mapCard');
+    if (!mapCard || !mapCard.classList.contains('map-fullscreen')) {
+      document.body.classList.remove('map-fs-open');
+    }
+  }
+
+  function stepStatMap(delta) {
+    const d = new Date(statMapAnchorDate);
+    if (statMapPeriod === 'daily') {
+      d.setDate(d.getDate() + delta);
+    } else if (statMapPeriod === 'weekly') {
+      d.setDate(d.getDate() + delta * 7);
+    } else {
+      d.setMonth(d.getMonth() + delta);
+    }
+    const today = new Date();
+    const todayClean = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (delta > 0 && statMapPeriod === 'daily' && d > todayClean) return;
+    statMapAnchorDate = d;
+    renderStatHeatmap();
+  }
+
   // ---------------- Live GPS Walk Tracker ----------------
   function startLiveWalk() {
     liveWalk = {
@@ -2428,6 +2807,7 @@
   // ---------------- Navigation & Modals ----------------
   function switchTab(tabName) {
     if (tabName !== 'map') setMapFullscreen(false);
+    closeStatMapOverlay();
     currentTab = tabName;
     document.body.setAttribute('data-view', tabName);
     document.querySelectorAll('.tab-view').forEach((v) => v.classList.remove('active'));
@@ -2687,12 +3067,35 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        closeStatMapOverlay();
         const card = document.getElementById('mapCard');
         if (card && card.classList.contains('map-fullscreen')) {
           setMapFullscreen(false);
         }
       }
     });
+
+    // Stats Cumulative Walk Heatmap Popup buttons
+    const btnOpenStatMap = document.getElementById('btnOpenStatMap');
+    if (btnOpenStatMap) btnOpenStatMap.addEventListener('click', openStatMapOverlay);
+    const btnCloseStatMap = document.getElementById('btnCloseStatMap');
+    if (btnCloseStatMap) btnCloseStatMap.addEventListener('click', closeStatMapOverlay);
+    const btnStatMapPrev = document.getElementById('btnStatMapPrev');
+    if (btnStatMapPrev) btnStatMapPrev.addEventListener('click', () => stepStatMap(-1));
+    const btnStatMapNext = document.getElementById('btnStatMapNext');
+    if (btnStatMapNext) btnStatMapNext.addEventListener('click', () => stepStatMap(1));
+    const btnStatMapType = document.getElementById('btnStatMapType');
+    if (btnStatMapType) {
+      btnStatMapType.addEventListener('click', () => {
+        if (statMapProvider !== 'kakao' || !statKakaoMap || !window.kakao?.maps) return;
+        statMapIsSkyview = !statMapIsSkyview;
+        statKakaoMap.setMapTypeId(
+          statMapIsSkyview ? window.kakao.maps.MapTypeId.HYBRID : window.kakao.maps.MapTypeId.ROADMAP
+        );
+        btnStatMapType.classList.toggle('active', statMapIsSkyview);
+        btnStatMapType.textContent = statMapIsSkyview ? '지도' : '위성';
+      });
+    }
 
     // Live walk controls
     document.getElementById('btnStartLiveWalk').addEventListener('click', startLiveWalk);

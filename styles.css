@@ -727,9 +727,43 @@ body[data-view="calendar"] .hc-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 0 2px;
 }
-.period-title { font-size: 15.5px; font-weight: 750; letter-spacing: -0.02em; }
+.period-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.period-title {
+  font-size: 14.5px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.btn-stat-map {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(24, 169, 87, 0.28);
+  background: var(--circle-bg);
+  color: var(--circle);
+  font-size: 12.5px;
+  font-weight: 750;
+  cursor: pointer;
+  flex: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+.btn-stat-map:active {
+  transform: scale(0.96);
+}
 
 .kpi-grid {
   display: grid;
@@ -1750,6 +1784,138 @@ body.map-fs-open {
   margin-top: 4px;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Stats Cumulative Walk Heatmap Fullscreen Overlay */
+.stat-map-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+}
+.stat-map-overlay.hidden {
+  display: none;
+}
+.stat-map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(10px + var(--safe-top)) 12px 10px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.stat-map-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.stat-map-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.stat-map-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-map-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--blue-deep);
+  flex: none;
+}
+.stat-map-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.stat-map-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--surface-alt);
+}
+.stat-heatmap-canvas {
+  width: 100%;
+  height: 100%;
+}
+[data-theme="dark"] .stat-heatmap-canvas .leaflet-tile-pane {
+  filter: brightness(0.78) invert(1) contrast(1.08) hue-rotate(200deg) saturate(0.5);
+}
+.stat-map-empty {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10;
+  width: calc(100% - 48px);
+  max-width: 320px;
+  padding: 18px 16px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  line-height: 1.55;
+}
+.stat-map-empty small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.stat-map-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 14px calc(12px + var(--safe-bottom));
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+.stat-map-summary {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.heat-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.heat-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.heat-dot {
+  display: inline-block;
+  width: 11px;
+  height: 5px;
+  border-radius: 999px;
 }
 
 /* Toast */
