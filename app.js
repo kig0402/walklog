@@ -1293,7 +1293,7 @@
       document.getElementById('chartTitle').textContent = '주간 걸음수 (월 ~ 일)';
       const legendEl = document.querySelector('#tab-stats .chart-legend-mini');
       if (legendEl) legendEl.classList.remove('hidden');
-    } else {
+    } else if (statPeriod === 'monthly') {
       // Monthly: 1st ~ last day of month (28~31 bars)
       const targetMonthDt = new Date(todayClean.getFullYear(), todayClean.getMonth() + statOffset, 1);
       const y = targetMonthDt.getFullYear();
@@ -1337,7 +1337,62 @@
       document.getElementById('statKpi4Label').textContent = '1만보 달성';
       document.getElementById('statGoalDays').textContent = `${totalGoalDays}일`;
       document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
-      document.getElementById('chartTitle').textContent = `월간 일별 걸음수 (1일 ~ ${lastDay}일)`;
+      document.getElementById('chartTitle').textContent = `월별 걸음수 (1일 ~ ${lastDay}일)`;
+      const legendEl = document.querySelector('#tab-stats .chart-legend-mini');
+      if (legendEl) legendEl.classList.remove('hidden');
+    } else {
+      // Yearly: Jan ~ Dec (12 monthly bars)
+      showGoalLines = false;
+      const y = todayClean.getFullYear() + statOffset;
+      const targetYearDt = new Date(y, 0, 1);
+      statCurrentAnchorDate = targetYearDt;
+      title = `${y}년`;
+
+      let totalSteps = 0, totalDist = 0, totalGoalDays = 0, totalActiveDays = 0;
+      for (let mo = 0; mo < 12; mo++) {
+        const lastDay = new Date(y, mo + 1, 0).getDate();
+        let mSteps = 0, mDist = 0, mGoalDays = 0, mActiveDays = 0;
+        for (let day = 1; day <= lastDay; day++) {
+          const cur = new Date(y, mo, day);
+          const key = toDateKey(cur);
+          if (key > todayKey) break;
+          mActiveDays++;
+          const rec = store.days[key];
+          const st = Number(rec?.steps || 0);
+          const dist = rec?.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(st);
+          mSteps += st;
+          mDist += dist;
+          if (st >= settings.circleSteps) mGoalDays++;
+        }
+        const isFutureMonth = mActiveDays === 0;
+        const mAvg = mActiveDays ? Math.round(mSteps / mActiveDays) : 0;
+        totalSteps += mSteps;
+        totalDist += mDist;
+        totalGoalDays += mGoalDays;
+        totalActiveDays += mActiveDays;
+
+        items.push({
+          label: `${mo + 1}월`,
+          fullLabel: `${y}년 ${mo + 1}월 (일평균 ${formatNumber(mAvg)}보 · 1만보 ${mGoalDays}일)`,
+          startKey: `${y}-${String(mo + 1).padStart(2, '0')}-01`,
+          endKey: `${y}-${String(mo + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+          anchorDate: new Date(y, mo, 1),
+          steps: mSteps,
+          dist: Number(mDist.toFixed(1)),
+          color: getBadgeInfo(mAvg, isFutureMonth).color
+        });
+      }
+      labelIndices = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+
+      document.getElementById('statPeriodTitle').textContent = title;
+      document.getElementById('statTotalSteps').textContent = formatNumber(totalSteps);
+      document.getElementById('statTotalDist').textContent = `${totalDist.toFixed(1)} km`;
+      document.getElementById('statKpi3Label').textContent = '일평균 걸음';
+      document.getElementById('statAvgSteps').textContent = formatNumber(totalActiveDays ? totalSteps / totalActiveDays : 0);
+      document.getElementById('statKpi4Label').textContent = '1만보 달성';
+      document.getElementById('statGoalDays').textContent = `${totalGoalDays}일`;
+      document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
+      document.getElementById('chartTitle').textContent = '연간 월별 걸음수 (1월 ~ 12월)';
       const legendEl = document.querySelector('#tab-stats .chart-legend-mini');
       if (legendEl) legendEl.classList.remove('hidden');
     }
@@ -2325,19 +2380,30 @@
       };
     }
 
-    // monthly
+    if (period === 'monthly') {
+      const y = d.getFullYear();
+      const m = d.getMonth();
+      const lastDay = new Date(y, m + 1, 0).getDate();
+      const startKey = `${y}-${String(m + 1).padStart(2, '0')}-01`;
+      const endKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      const canNext = y < todayClean.getFullYear() || (y === todayClean.getFullYear() && m < todayClean.getMonth());
+      return {
+        startKey,
+        endKey,
+        title: `${y}년 ${m + 1}월`,
+        badge: '월별',
+        canNext
+      };
+    }
+
+    // yearly
     const y = d.getFullYear();
-    const m = d.getMonth();
-    const lastDay = new Date(y, m + 1, 0).getDate();
-    const startKey = `${y}-${String(m + 1).padStart(2, '0')}-01`;
-    const endKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-    const canNext = y < todayClean.getFullYear() || (y === todayClean.getFullYear() && m < todayClean.getMonth());
     return {
-      startKey,
-      endKey,
-      title: `${y}년 ${m + 1}월`,
-      badge: '월간별',
-      canNext
+      startKey: `${y}-01-01`,
+      endKey: `${y}-12-31`,
+      title: `${y}년`,
+      badge: '연간',
+      canNext: y < todayClean.getFullYear()
     };
   }
 
@@ -2671,8 +2737,10 @@
       d.setDate(d.getDate() + delta);
     } else if (statMapPeriod === 'weekly') {
       d.setDate(d.getDate() + delta * 7);
-    } else {
+    } else if (statMapPeriod === 'monthly') {
       d.setMonth(d.getMonth() + delta);
+    } else {
+      d.setFullYear(d.getFullYear() + delta);
     }
     const today = new Date();
     const todayClean = new Date(today.getFullYear(), today.getMonth(), today.getDate());
