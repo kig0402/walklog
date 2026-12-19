@@ -979,10 +979,16 @@ body[data-view="calendar"] .hc-banner {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 650;
   color: var(--ink);
   line-height: 1;
+}
+.cal-cell.is-sat .cal-day-num {
+  color: var(--blue);
+}
+.cal-cell.is-holiday .cal-day-num {
+  color: var(--red);
 }
 .cal-cell.is-today .cal-day-num {
   background: var(--blue);
@@ -999,10 +1005,11 @@ body[data-view="calendar"] .hc-banner {
 }
 
 .cal-day-steps {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--muted);
   line-height: 1;
+  letter-spacing: -0.02em;
 }
 
 .cal-legend-footer {
@@ -1916,6 +1923,81 @@ body.map-fs-open {
   width: 11px;
   height: 5px;
   border-radius: 999px;
+}
+
+/* ---------------- FONT SCALE SETTINGS (Large / XLarge) ---------------- */
+.font-scale-control {
+  margin-bottom: 8px;
+}
+
+[data-font-scale="large"] .cal-weekdays {
+  font-size: 12.5px;
+}
+[data-font-scale="large"] .cal-day-num {
+  width: 24px;
+  height: 24px;
+  font-size: 14.5px;
+  font-weight: 750;
+}
+[data-font-scale="large"] .cal-day-steps {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+[data-font-scale="large"] .cal-sum-pill {
+  font-size: 13px;
+}
+[data-font-scale="large"] .cal-legend-footer {
+  font-size: 11.5px;
+}
+[data-font-scale="large"] .metric-val {
+  font-size: 17px;
+}
+[data-font-scale="large"] .session-title,
+[data-font-scale="large"] .agenda-card-title {
+  font-size: 15px;
+}
+[data-font-scale="large"] .session-meta,
+[data-font-scale="large"] .agenda-card-line {
+  font-size: 13px;
+}
+[data-font-scale="large"] .kpi-val {
+  font-size: 19px;
+}
+
+[data-font-scale="xlarge"] .cal-weekdays {
+  font-size: 13.5px;
+}
+[data-font-scale="xlarge"] .cal-day-num {
+  width: 26px;
+  height: 26px;
+  font-size: 16.5px;
+  font-weight: 800;
+}
+[data-font-scale="xlarge"] .cal-day-steps {
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--ink);
+}
+[data-font-scale="xlarge"] .cal-sum-pill {
+  font-size: 13.5px;
+}
+[data-font-scale="xlarge"] .cal-legend-footer {
+  font-size: 12px;
+}
+[data-font-scale="xlarge"] .metric-val {
+  font-size: 18.5px;
+}
+[data-font-scale="xlarge"] .session-title,
+[data-font-scale="xlarge"] .agenda-card-title {
+  font-size: 16px;
+}
+[data-font-scale="xlarge"] .session-meta,
+[data-font-scale="xlarge"] .agenda-card-line {
+  font-size: 14px;
+}
+[data-font-scale="xlarge"] .kpi-val {
+  font-size: 20.5px;
 }
 
 /* Toast */

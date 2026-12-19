@@ -7,6 +7,7 @@
 
   const defaultSettings = {
     theme: 'light', // Things 3 clean light default
+    fontScale: 'normal', // 'normal' | 'large' | 'xlarge'
     circleSteps: 10000,
     triangleSteps: 5000,
     xSteps: 2000,
@@ -528,7 +529,15 @@
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
   }
 
-  // ---------------- Theme ----------------
+  // ---------------- Theme & Font Scale ----------------
+  function applyFontScale() {
+    const scale = ['normal', 'large', 'xlarge'].includes(settings.fontScale) ? settings.fontScale : 'normal';
+    document.documentElement.setAttribute('data-font-scale', scale);
+    document.querySelectorAll('.font-scale-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.fontScale === scale);
+    });
+  }
+
   function applyTheme() {
     const dark = settings.theme === 'dark';
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
@@ -1330,12 +1339,55 @@
     });
   }
 
+  // ---------------- Korean Public Holidays (2025~2030) ----------------
+  const KR_FIXED_HOLIDAYS = {
+    '01-01': '신정', '03-01': '삼일절', '05-05': '어린이날', '06-06': '현충일',
+    '08-15': '광복절', '10-03': '개천절', '10-09': '한글날', '12-25': '성탄절'
+  };
+  const KR_VARIABLE_HOLIDAYS = {
+    '2025-01-27': '임시공휴일', '2025-01-28': '설날 연휴', '2025-01-29': '설날', '2025-01-30': '설날 연휴',
+    '2025-03-03': '대체공휴일(삼일절)', '2025-05-05': '어린이날·부처님오신날', '2025-05-06': '대체공휴일',
+    '2025-06-03': '제21대 대통령선거', '2025-10-05': '추석 연휴', '2025-10-06': '추석', '2025-10-07': '추석 연휴', '2025-10-08': '대체공휴일(추석)',
+    '2026-02-16': '설날 연휴', '2026-02-17': '설날', '2026-02-18': '설날 연휴',
+    '2026-03-02': '대체공휴일(삼일절)', '2026-05-24': '부처님오신날', '2026-05-25': '대체공휴일(부처님오신날)',
+    '2026-06-03': '전국동시지방선거', '2026-08-17': '대체공휴일(광복절)',
+    '2026-09-24': '추석 연휴', '2026-09-25': '추석', '2026-09-26': '추석 연휴', '2026-10-05': '대체공휴일(개천절)',
+    '2027-02-06': '설날 연휴', '2027-02-07': '설날', '2027-02-08': '설날 연휴', '2027-02-09': '대체공휴일(설날)',
+    '2027-05-13': '부처님오신날', '2027-08-16': '대체공휴일(광복절)',
+    '2027-09-14': '추석 연휴', '2027-09-15': '추석', '2027-09-16': '추석 연휴',
+    '2027-10-04': '대체공휴일(개천절)', '2027-10-11': '대체공휴일(한글날)',
+    '2028-01-26': '설날 연휴', '2028-01-27': '설날', '2028-01-28': '설날 연휴',
+    '2028-04-12': '제23대 국회의원선거', '2028-05-02': '부처님오신날',
+    '2028-10-02': '추석 연휴', '2028-10-03': '개천절·추석', '2028-10-04': '추석 연휴', '2028-10-05': '대체공휴일(추석)',
+    '2029-02-12': '설날 연휴', '2029-02-13': '설날', '2029-02-14': '설날 연휴',
+    '2029-05-07': '대체공휴일(어린이날)', '2029-05-20': '부처님오신날', '2029-05-21': '대체공휴일(부처님오신날)',
+    '2029-09-21': '추석 연휴', '2029-09-22': '추석', '2029-09-23': '추석 연휴', '2029-09-24': '대체공휴일(추석)',
+    '2030-02-02': '설날 연휴', '2030-02-03': '설날', '2030-02-04': '설날 연휴', '2030-02-05': '대체공휴일(설날)',
+    '2030-05-06': '대체공휴일(어린이날)', '2030-05-09': '부처님오신날',
+    '2030-09-11': '추석 연휴', '2030-09-12': '추석', '2030-09-13': '추석 연휴'
+  };
+  function getKoreanHoliday(dateKey) {
+    if (!dateKey || dateKey.length < 10) return '';
+    return KR_VARIABLE_HOLIDAYS[dateKey] || KR_FIXED_HOLIDAYS[dateKey.slice(5)] || '';
+  }
+
+  function isCalendarAtCurrentOrFutureMonth() {
+    const now = new Date();
+    return calYear > now.getFullYear() || (calYear === now.getFullYear() && calMonth >= now.getMonth());
+  }
+
   // ---------------- Render: CALENDAR (1-Page Fit + Crisp SVG Shapes + HaruTodo Popover) ----------------
   function renderCalendar() {
+    const now = new Date();
+    if (calYear > now.getFullYear() || (calYear === now.getFullYear() && calMonth > now.getMonth())) {
+      calYear = now.getFullYear();
+      calMonth = now.getMonth();
+    }
     document.getElementById('calMonthTitle').textContent = `${calYear}년 ${calMonth + 1}월`;
+    document.getElementById('btnCalNext').disabled = isCalendarAtCurrentOrFutureMonth();
     const firstDow = new Date(calYear, calMonth, 1).getDay();
     const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
-    const todayKey = toDateKey(new Date());
+    const todayKey = toDateKey(now);
 
     const totalCells = firstDow + daysInMonth;
     const rows = Math.ceil(totalCells / 7);
@@ -1349,6 +1401,9 @@
 
     for (let day = 1; day <= daysInMonth; day++) {
       const key = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const dow = (firstDow + day - 1) % 7;
+      const holiday = getKoreanHoliday(key);
+      const dayColorCls = (dow === 0 || holiday) ? 'is-holiday' : (dow === 6 ? 'is-sat' : '');
       const isFuture = key > todayKey;
       const isToday = key === todayKey;
       const isSelected = key === selectedDate;
@@ -1363,7 +1418,7 @@
 
       const shortSteps = isFuture ? '' : (steps >= 1000 ? `${(steps / 1000).toFixed(1)}k` : (steps > 0 ? steps : '0'));
       html += `
-        <button class="cal-cell ${isToday ? 'is-today' : ''} ${isSelected ? 'selected' : ''} ${isFuture ? 'future' : ''}" data-date="${key}">
+        <button class="cal-cell ${dayColorCls} ${isToday ? 'is-today' : ''} ${isSelected ? 'selected' : ''} ${isFuture ? 'future' : ''}" data-date="${key}"${holiday ? ` title="${escapeHtml(holiday)}"` : ''}>
           <span class="cal-day-num">${day}</span>
           <span class="cal-day-shape">${getBadgeSvg(badge.type, 24)}</span>
           <span class="cal-day-steps">${shortSteps}</span>
@@ -2860,6 +2915,7 @@
   }
 
   function stepCalendarMonth(delta) {
+    if (delta > 0 && isCalendarAtCurrentOrFutureMonth()) return;
     calMonth += delta;
     if (calMonth < 0) { calMonth = 11; calYear--; }
     if (calMonth > 11) { calMonth = 0; calYear++; }
@@ -2999,11 +3055,12 @@
       animateSlideTransition(document.getElementById('calendarSwipeArea'), 1, () => stepCalendarMonth(-1));
     });
     document.getElementById('btnCalNext').addEventListener('click', () => {
+      if (isCalendarAtCurrentOrFutureMonth()) return;
       animateSlideTransition(document.getElementById('calendarSwipeArea'), -1, () => stepCalendarMonth(1));
     });
     attachHorizontalSwipe(
       document.getElementById('calendarSwipeArea'),
-      () => stepCalendarMonth(1),   // swipe left -> next month
+      () => stepCalendarMonth(1),   // swipe left -> next month (blocked past current month)
       () => stepCalendarMonth(-1)   // swipe right -> previous month
     );
 
@@ -3134,6 +3191,15 @@
     document.getElementById('btnOpenHcSettings').addEventListener('click', () => {
       if (isNative()) window.WalkLogNative.openHealthConnectSettings();
       else showToast('안드로이드 APK에서 헬스 커넥트 설정을 열 수 있습니다.');
+    });
+    document.querySelectorAll('.font-scale-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        settings.fontScale = btn.dataset.fontScale || 'normal';
+        saveSettings();
+        applyFontScale();
+        const names = { normal: '보통', large: '크게', xlarge: '아주 크게' };
+        showToast(`글자 크기를 "${names[settings.fontScale] || '보통'}"(으)로 변경했습니다.`);
+      });
     });
     document.getElementById('btnSaveThresholds').addEventListener('click', () => {
       settings.circleSteps = parseInt(document.getElementById('setCircle').value, 10) || 10000;
@@ -3539,14 +3605,15 @@
       circleSteps: settings.circleSteps,
       triangleSteps: settings.triangleSteps,
       xSteps: settings.xSteps,
-      theme: settings.theme
+      theme: settings.theme,
+      fontScale: settings.fontScale || 'normal'
     };
   }
 
   function fbApplyMetaObj(obj) {
     if (!obj || typeof obj !== 'object') return false;
     let changed = false;
-    ['circleSteps', 'triangleSteps', 'xSteps', 'theme'].forEach((k) => {
+    ['circleSteps', 'triangleSteps', 'xSteps', 'theme', 'fontScale'].forEach((k) => {
       if (obj[k] !== undefined && settings[k] !== obj[k]) {
         settings[k] = obj[k];
         changed = true;
@@ -3555,6 +3622,7 @@
     if (changed) {
       saveSettings(true);
       applyTheme();
+      applyFontScale();
     }
     return changed;
   }
@@ -3995,6 +4063,7 @@
       document.documentElement.classList.add('is-native');
     }
     applyTheme();
+    applyFontScale();
     normalizeSessionTimestamps();
     normalizeDayDurations();
     normalizeGpsSessionDistances();
