@@ -2429,12 +2429,37 @@
       emptyEl.classList.add('hidden');
 
       const gps = window.WalkLogGpsFilter;
-      const cellSessionSets = new Map();
+      const RESAMPLE_STEP_M = 10;   // Subdivide long straight segments every 10m
+      const OVERLAP_RADIUS_M = 12;  // Treat walks within ~12m as overlapping on the same path
+      const CELL_LAT_SCALE = 7400;  // ~15m per cell
+      const CELL_LNG_SCALE = 6000;  // ~15m per cell at Korea latitude
+
+      const resampleCoords = (coords, stepM) => {
+        if (coords.length < 2) return coords;
+        const out = [coords[0]];
+        for (let i = 0; i < coords.length - 1; i++) {
+          const a = coords[i];
+          const b = coords[i + 1];
+          const d = haversineMeters(a[0], a[1], b[0], b[1]);
+          if (d > stepM) {
+            const parts = Math.ceil(d / stepM);
+            for (let k = 1; k < parts; k++) {
+              const t = k / parts;
+              out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+          }
+          out.push(b);
+        }
+        return out;
+      };
+
+      // Spatial hash grid storing resampled points from all sessions for exact radius overlap lookup
+      const spatialGrid = new Map();
       const processedRoutes = [];
+      const resampledRoutes = [];
       let totalDistKm = 0;
       let totalDurMin = 0;
 
-      // ~30m neighborhood grid cell for walking route overlap counting
       matched.forEach((sess, sIdx) => {
         const coords = gps
           ? gps.processRouteForDisplay(sess.route)
@@ -2446,18 +2471,41 @@
           : Number(sess.distanceKm || 0);
         totalDurMin += Number(sess.durationMin || 0);
 
-        for (let i = 0; i < coords.length - 1; i++) {
-          const midLat = (coords[i][0] + coords[i + 1][0]) * 0.5;
-          const midLng = (coords[i][1] + coords[i + 1][1]) * 0.5;
-          const key = `${Math.round(midLat * 3200)}_${Math.round(midLng * 2600)}`;
-          let set = cellSessionSets.get(key);
-          if (!set) {
-            set = new Set();
-            cellSessionSets.set(key, set);
+        const dense = resampleCoords(coords, RESAMPLE_STEP_M);
+        resampledRoutes.push(dense);
+        for (let i = 0; i < dense.length; i++) {
+          const pt = dense[i];
+          const gx = Math.floor(pt[0] * CELL_LAT_SCALE);
+          const gy = Math.floor(pt[1] * CELL_LNG_SCALE);
+          const key = `${gx}_${gy}`;
+          let bucket = spatialGrid.get(key);
+          if (!bucket) {
+            bucket = [];
+            spatialGrid.set(key, bucket);
           }
-          set.add(sIdx);
+          bucket.push([pt[0], pt[1], sIdx]);
         }
       });
+
+      const countOverlapSessions = (lat, lng) => {
+        const gx = Math.floor(lat * CELL_LAT_SCALE);
+        const gy = Math.floor(lng * CELL_LNG_SCALE);
+        const seen = new Set();
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const bucket = spatialGrid.get(`${gx + dx}_${gy + dy}`);
+            if (!bucket) continue;
+            for (let b = 0; b < bucket.length; b++) {
+              const entry = bucket[b];
+              if (seen.has(entry[2])) continue;
+              if (haversineMeters(lat, lng, entry[0], entry[1]) <= OVERLAP_RADIUS_M) {
+                seen.add(entry[2]);
+              }
+            }
+          }
+        }
+        return Math.max(1, seen.size);
+      };
 
       if (processedRoutes.length === 0) {
         emptyEl.classList.remove('hidden');
@@ -2479,17 +2527,16 @@
         return 0;
       };
 
-      // Group contiguous segments by density tier for crisp rendering & performance
+      // Group contiguous resampled micro-segments by exact radius-matched density tier
       const tierPolylines = [[], [], [], []];
       let maxOverlap = 1;
-      processedRoutes.forEach((coords) => {
+      resampledRoutes.forEach((coords) => {
         let curTier = -1;
         let curRun = [];
         for (let i = 0; i < coords.length - 1; i++) {
           const a = coords[i];
           const b = coords[i + 1];
-          const key = `${Math.round(((a[0] + b[0]) * 0.5) * 3200)}_${Math.round(((a[1] + b[1]) * 0.5) * 2600)}`;
-          const freq = cellSessionSets.get(key)?.size || 1;
+          const freq = countOverlapSessions((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
           if (freq > maxOverlap) maxOverlap = freq;
           const tier = getTier(freq);
           if (tier !== curTier) {
