@@ -6,7 +6,7 @@
   const STRIDE_METERS = 0.72;
 
   const defaultSettings = {
-    theme: 'light', // Things 3 clean light default
+    theme: 'system', // 'system' | 'light' | 'dark'
     fontScale: 'normal', // 'normal' | 'large' | 'xlarge'
     circleSteps: 10000,
     triangleSteps: 5000,
@@ -538,15 +538,42 @@
     });
   }
 
-  function applyTheme() {
-    const dark = settings.theme === 'dark';
+  function resolveEffectiveTheme() {
+    const mode = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
+    if (mode === 'dark') return 'dark';
+    if (mode === 'light') return 'light';
+    if (isNative() && window.WalkLogNative && typeof window.WalkLogNative.isSystemDark === 'function') {
+      try {
+        return window.WalkLogNative.isSystemDark() ? 'dark' : 'light';
+      } catch {}
+    }
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+    return 'light';
+  }
+
+  function applyTheme(explicitSystemDark) {
+    const mode = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
+    const dark = (mode === 'system' && typeof explicitSystemDark === 'boolean')
+      ? explicitSystemDark
+      : (resolveEffectiveTheme() === 'dark');
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', dark ? '#0f141c' : '#ffffff');
+    document.querySelectorAll('.theme-mode-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.themeMode === mode);
+    });
     if (isNative() && window.WalkLogNative.setSystemBarTheme) {
       try { window.WalkLogNative.setSystemBarTheme(dark); } catch {}
     }
   }
+
+  window.onSystemThemeChanged = function (isDark) {
+    if ((settings.theme || 'system') === 'system') {
+      applyTheme(Boolean(isDark));
+    }
+  };
 
   // ---------------- Demo Data ----------------
   function loadDemoData() {
@@ -2616,7 +2643,7 @@
         if (curRun.length >= 2 && curTier >= 0) tierPolylines[curTier].push(curRun);
       });
 
-      const isDark = settings.theme === 'dark';
+      const isDark = resolveEffectiveTheme() === 'dark';
       const casingColor = isDark ? '#0f141c' : '#ffffff';
 
       if (statMapProvider === 'kakao' && statKakaoMap && window.kakao?.maps) {
@@ -3187,12 +3214,24 @@
 
     document.getElementById('btnSync').addEventListener('click', triggerNativeSync);
 
-    document.getElementById('btnTheme').addEventListener('click', () => {
-      settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
-      saveSettings();
-      applyTheme();
-      showToast(settings.theme === 'dark' ? '다크 모드 적용' : '라이트 모드 적용');
+    document.querySelectorAll('.theme-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        settings.theme = btn.dataset.themeMode || 'system';
+        saveSettings();
+        applyTheme();
+        const names = { system: '시스템 자동', light: '주간 모드', dark: '야간(다크) 모드' };
+        showToast(`화면 테마를 "${names[settings.theme] || '시스템 자동'}"(으)로 변경했습니다.`);
+      });
     });
+
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onMqChange = () => {
+        if ((settings.theme || 'system') === 'system') applyTheme();
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onMqChange);
+      else if (mq.addListener) mq.addListener(onMqChange);
+    }
 
     document.getElementById('btnSettings').addEventListener('click', () => {
       document.getElementById('setCircle').value = settings.circleSteps;
@@ -3605,17 +3644,6 @@
       };
       r.readAsText(file);
       e.target.value = '';
-    });
-    document.getElementById('btnToggleDemo').addEventListener('click', () => {
-      if (settings.demoLoaded) {
-        clearDemoData();
-        showToast('샘플 데이터를 삭제했습니다.');
-      } else {
-        loadDemoData();
-        showToast('샘플 데이터를 추가했습니다.');
-      }
-      checkNativeStatus();
-      renderAll();
     });
     document.getElementById('btnHardRefresh').addEventListener('click', () => {
       if (isNative() && window.WalkLogNative.hardReload) {

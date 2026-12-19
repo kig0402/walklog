@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -226,13 +227,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setSystemBarColors(dark = false)
+        val initialDark = isSystemDarkMode()
+        setSystemBarColors(dark = initialDark)
 
         initHealthConnect()
         attachWalkServiceCallbacks()
 
         rootLayout = FrameLayout(this).apply {
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(if (initialDark) Color.parseColor("#0F141C") else Color.WHITE)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -244,7 +246,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(if (initialDark) Color.parseColor("#0F141C") else Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -316,7 +318,7 @@ class MainActivity : AppCompatActivity() {
 
         rootLayout.addView(webView)
         setContentView(rootLayout)
-        setSystemBarColors(dark = false)
+        setSystemBarColors(dark = initialDark)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -353,6 +355,16 @@ class MainActivity : AppCompatActivity() {
         if (WalkTrackingService.isRunning) {
             pushTrackingSnapshotToWeb()
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val isDark = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        evalJs("window.onSystemThemeChanged && window.onSystemThemeChanged($isDark);")
+    }
+
+    private fun isSystemDarkMode(): Boolean {
+        return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     }
 
     override fun onDestroy() {
@@ -796,6 +808,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getTrackingSnapshot(): String {
             return WalkTrackingService.getSnapshotJson()
+        }
+
+        @JavascriptInterface
+        fun isSystemDark(): Boolean {
+            return isSystemDarkMode()
         }
 
         @JavascriptInterface
