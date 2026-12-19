@@ -2356,7 +2356,7 @@
         startKey: key,
         endKey: key,
         title: formatKoreanDate(key),
-        badge: '일',
+        badge: '일간',
         canNext: d < todayClean
       };
     }
@@ -2375,7 +2375,7 @@
         startKey: toDateKey(start),
         endKey: toDateKey(end),
         title: `${formatShortDate(toDateKey(start))}(월) ~ ${formatShortDate(toDateKey(end))}(일)`,
-        badge: '주',
+        badge: '주간',
         canNext: start < curWeekStart
       };
     }
@@ -2391,7 +2391,7 @@
         startKey,
         endKey,
         title: `${y}년 ${m + 1}월`,
-        badge: '월',
+        badge: '월간',
         canNext
       };
     }
@@ -2402,7 +2402,7 @@
       startKey: `${y}-01-01`,
       endKey: `${y}-12-31`,
       title: `${y}년`,
-      badge: '연',
+      badge: '연간',
       canNext: y < todayClean.getFullYear()
     };
   }
