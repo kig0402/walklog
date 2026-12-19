@@ -48,6 +48,7 @@ import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -469,6 +470,35 @@ class MainActivity : AppCompatActivity() {
                 // 2. Exercise sessions (walking / hiking / running) & GPS routes
                 val startInstant = startDate.atStartOfDay(zone).toInstant()
                 val endInstant = today.plusDays(1).atStartOfDay(zone).toInstant()
+
+                // 1b. Hourly Steps & Distance for the last 30 days (for Daily 0~23h Stats chart)
+                val hourlyStepsMap = hashMapOf<String, LongArray>()
+                val hourlyDistMap = hashMapOf<String, DoubleArray>()
+                try {
+                    val hourlyStartInstant = today.minusDays(29).atStartOfDay(zone).toInstant()
+                    val hourlyResp = client.aggregateGroupByDuration(
+                        AggregateGroupByDurationRequest(
+                            metrics = setOf(StepsRecord.COUNT_TOTAL, DistanceRecord.DISTANCE_TOTAL),
+                            timeRangeFilter = TimeRangeFilter.between(hourlyStartInstant, endInstant),
+                            timeRangeSlicer = Duration.ofHours(1)
+                        )
+                    )
+                    for (hb in hourlyResp) {
+                        val hSteps = hb.result[StepsRecord.COUNT_TOTAL] ?: 0L
+                        val hDistKm = (hb.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0) / 1000.0
+                        if (hSteps > 0L || hDistKm > 0.0) {
+                            val hLdt = LocalDateTime.ofInstant(hb.startTime, zone)
+                            val dk = hLdt.toLocalDate().toString()
+                            val hr = hLdt.hour.coerceIn(0, 23)
+                            val sArr = hourlyStepsMap.getOrPut(dk) { LongArray(24) }
+                            val dArr = hourlyDistMap.getOrPut(dk) { DoubleArray(24) }
+                            sArr[hr] += hSteps
+                            dArr[hr] += hDistKm
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
                 val sessionsResp = client.readRecords(
                     ReadRecordsRequest(
                         recordType = ExerciseSessionRecord::class,
@@ -584,13 +614,23 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val daysArr = JSONArray()
-                for ((_, v) in dayMap) {
+                for ((dk, v) in dayMap) {
                     val dObj = JSONObject()
                     dObj.put("date", v["date"])
                     dObj.put("steps", v["steps"])
                     dObj.put("distanceKm", v["distanceKm"])
                     dObj.put("calories", v["calories"])
                     dObj.put("durationMin", v["durationMin"])
+                    hourlyStepsMap[dk]?.let { hArr ->
+                        val jsH = JSONArray()
+                        for (c in hArr) jsH.put(c)
+                        dObj.put("hourlySteps", jsH)
+                    }
+                    hourlyDistMap[dk]?.let { hdArr ->
+                        val jsHd = JSONArray()
+                        for (c in hdArr) jsHd.put(kotlin.math.round(c * 100.0) / 100.0)
+                        dObj.put("hourlyDistKm", jsHd)
+                    }
                     daysArr.put(dObj)
                 }
 

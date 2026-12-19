@@ -723,13 +723,17 @@
           : (hcDist > 0 ? Number(hcDist.toFixed(2)) : (existing.distanceKm || estimateDistanceKm(steps)));
         const rawDur = Math.max(Number(d.durationMin || 0), Number(existing.durationMin || 0));
         const isManualKeep = existing.source === 'manual' && existingSteps > hcSteps;
+        const incomingHourly = Array.isArray(d.hourlySteps) && d.hourlySteps.length === 24 ? d.hourlySteps : null;
+        const incomingHourlyDist = Array.isArray(d.hourlyDistKm) && d.hourlyDistKm.length === 24 ? d.hourlyDistKm : null;
         store.days[d.date] = {
           steps,
           distanceKm,
           durationMin: computeReliableDayDuration(steps, rawDur, isManualKeep),
           calories: d.calories || existing.calories || estimateCalories(steps),
           memo: existing.memo || '',
-          source: (keepHigherLocal && existingSteps > hcSteps) ? existing.source : 'health_connect'
+          source: (keepHigherLocal && existingSteps > hcSteps) ? existing.source : 'health_connect',
+          ...(incomingHourly ? { hourlySteps: incomingHourly } : (existing.hourlySteps ? { hourlySteps: existing.hourlySteps } : {})),
+          ...(incomingHourlyDist ? { hourlyDistKm: incomingHourlyDist } : (existing.hourlyDistKm ? { hourlyDistKm: existing.hourlyDistKm } : {}))
         };
       });
 
@@ -1111,138 +1115,226 @@
     });
   }
 
-  // ---------------- Render: STATS ----------------
+  // ---------------- Render: STATS (Daily Hourly / Weekly Mon~Sun / Monthly 1~31) ----------------
+  let statCurrentAnchorDate = new Date();
+
+  function getHourlyBarColor(steps) {
+    if (steps >= 2000) return 'var(--circle)';
+    if (steps >= 1000) return 'var(--blue)';
+    if (steps >= 300) return 'var(--triangle)';
+    return 'var(--mid)';
+  }
+
+  function buildHourlyDataForDate(dateKey) {
+    const rec = store.days[dateKey];
+    const hSteps = new Array(24).fill(0);
+    const hDist = new Array(24).fill(0);
+
+    if (rec && Array.isArray(rec.hourlySteps) && rec.hourlySteps.length === 24) {
+      let sum = 0;
+      for (let h = 0; h < 24; h++) {
+        hSteps[h] = Math.max(0, Number(rec.hourlySteps[h] || 0));
+        sum += hSteps[h];
+        const hd = Array.isArray(rec.hourlyDistKm) && rec.hourlyDistKm.length === 24
+          ? Number(rec.hourlyDistKm[h] || 0)
+          : estimateDistanceKm(hSteps[h]);
+        hDist[h] = Number(hd.toFixed(2));
+      }
+      if (sum > 0) return { hSteps, hDist, hasExactHourly: true };
+    }
+
+    // Fallback: distribute recorded walk sessions on this date into their exact hours
+    const daySessions = (store.sessions || []).filter((s) => s && s.date === dateKey);
+    let sessAdded = false;
+    daySessions.forEach((s) => {
+      const st = s.startTime ? new Date(s.startTime) : null;
+      const en = s.endTime ? new Date(s.endTime) : null;
+      if (!st || Number.isNaN(st.getTime())) return;
+      const startH = st.getHours();
+      const endH = (en && !Number.isNaN(en.getTime()) && en >= st) ? en.getHours() : startH;
+      const span = Math.max(1, endH - startH + 1);
+      const perSteps = Math.round(Number(s.steps || 0) / span);
+      const perDist = Number(s.distanceKm || 0) / span;
+      for (let h = startH; h <= endH && h < 24; h++) {
+        hSteps[h] += perSteps;
+        hDist[h] = Number((hDist[h] + perDist).toFixed(2));
+        if (perSteps > 0 || perDist > 0) sessAdded = true;
+      }
+    });
+
+    return { hSteps, hDist, hasExactHourly: sessAdded };
+  }
+
   function renderStats() {
     const today = new Date();
+    const todayClean = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const todayKey = toDateKey(todayClean);
     let items = [];
     let title = '';
+    let labelIndices = null;
+    let showGoalLines = true;
 
     document.getElementById('btnStatNext').disabled = statOffset >= 0;
+    const tooltipEl = document.getElementById('chartTooltip');
+    tooltipEl.classList.add('hidden');
 
     if (statPeriod === 'daily') {
-      const count = 14;
-      const end = new Date(today);
-      end.setDate(today.getDate() + statOffset * count);
-      const start = new Date(end);
-      start.setDate(end.getDate() - (count - 1));
-      title = `${formatShortDate(toDateKey(start))} ~ ${formatShortDate(toDateKey(end))}`;
-      for (let i = 0; i < count; i++) {
-        const d = new Date(start);
-        d.setDate(start.getDate() + i);
-        const key = toDateKey(d);
-        const rec = store.days[key];
-        const steps = rec?.steps || 0;
-        const dist = rec?.distanceKm || estimateDistanceKm(steps);
+      showGoalLines = false;
+      const targetDt = new Date(todayClean.getFullYear(), todayClean.getMonth(), todayClean.getDate() + statOffset);
+      const key = toDateKey(targetDt);
+      statCurrentAnchorDate = targetDt;
+      title = statOffset === 0 ? `오늘 · ${formatKoreanDate(key)}` : formatKoreanDate(key);
+
+      const rec = store.days[key];
+      const daySteps = Number(rec?.steps || 0);
+      const dayDist = rec?.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(daySteps);
+      const dayDur = rec?.durationMin ? Number(rec.durationMin) : Math.round(daySteps / 105);
+      const { hSteps, hDist, hasExactHourly } = buildHourlyDataForDate(key);
+
+      for (let hr = 0; hr < 24; hr++) {
         items.push({
-          label: `${d.getDate()}일`,
-          fullLabel: formatKoreanDate(key),
+          label: `${hr}시`,
+          fullLabel: `${formatShortDate(key)} ${String(hr).padStart(2, '0')}:00~${String(hr).padStart(2, '0')}:59`,
           startKey: key,
           endKey: key,
-          anchorDate: new Date(d.getFullYear(), d.getMonth(), d.getDate()),
-          steps,
-          dist,
-          goalDays: steps >= settings.circleSteps ? 1 : 0,
+          anchorDate: targetDt,
+          steps: hSteps[hr],
+          dist: hDist[hr],
+          color: getHourlyBarColor(hSteps[hr]),
+          goalDays: 0,
           daysCount: 1
         });
       }
+      labelIndices = new Set([0, 4, 8, 12, 16, 20, 23]);
+
+      document.getElementById('statPeriodTitle').textContent = title;
+      document.getElementById('statTotalSteps').textContent = formatNumber(daySteps);
+      document.getElementById('statTotalDist').textContent = `${dayDist.toFixed(2)} km`;
+      document.getElementById('statKpi3Label').textContent = '총 걸음 시간';
+      document.getElementById('statAvgSteps').textContent = `${dayDur}분`;
+      document.getElementById('statKpi4Label').textContent = '목표 달성률';
+      const pct = Math.min(999, Math.round((daySteps / (settings.circleSteps || 10000)) * 100));
+      document.getElementById('statGoalDays').textContent = `${pct}%`;
+      document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
+      document.getElementById('chartTitle').textContent = '시간대별 걸음수 (0시 ~ 23시)';
+
+      if (daySteps > 0 && !hasExactHourly) {
+        tooltipEl.textContent = '※ 시간대별 정밀 그래프는 최신 APK(v1.0.14) 설치 후 동기화(↻)하면 자동 표시됩니다.';
+        tooltipEl.classList.remove('hidden');
+      }
     } else if (statPeriod === 'weekly') {
-      const weeks = 8;
-      const endSunday = new Date(today);
-      endSunday.setDate(today.getDate() + (6 - today.getDay()) + statOffset * 7 * weeks);
-      title = `주간 통계 (${formatShortDate(toDateKey(new Date(endSunday.getTime() - (weeks * 7 - 1) * 86400000)))} ~ ${formatShortDate(toDateKey(endSunday))})`;
-      for (let w = weeks - 1; w >= 0; w--) {
-        const wEnd = new Date(endSunday);
-        wEnd.setDate(endSunday.getDate() - w * 7);
-        const wStart = new Date(wEnd);
-        wStart.setDate(wEnd.getDate() - 6);
-        let sumSteps = 0, sumDist = 0, gDays = 0, activeDays = 0;
-        for (let d = 0; d < 7; d++) {
-          const cur = new Date(wStart);
-          cur.setDate(wStart.getDate() + d);
-          if (cur > today) continue;
+      // Monday ~ Sunday (7 days)
+      const curDow = todayClean.getDay();
+      const mondayOffset = curDow === 0 ? -6 : 1 - curDow;
+      const weekStart = new Date(todayClean.getFullYear(), todayClean.getMonth(), todayClean.getDate() + mondayOffset + statOffset * 7);
+      const weekEnd = new Date(weekStart);
+      weekEnd.setDate(weekStart.getDate() + 6);
+      statCurrentAnchorDate = weekStart;
+
+      const dayNames = ['월', '화', '수', '목', '금', '토', '일'];
+      title = `${formatShortDate(toDateKey(weekStart))}(월) ~ ${formatShortDate(toDateKey(weekEnd))}(일)`;
+
+      let totalSteps = 0, totalDist = 0, totalGoalDays = 0, activeDays = 0;
+      for (let i = 0; i < 7; i++) {
+        const cur = new Date(weekStart);
+        cur.setDate(weekStart.getDate() + i);
+        const key = toDateKey(cur);
+        const isFuture = key > todayKey;
+        const rec = store.days[key];
+        const st = isFuture ? 0 : Number(rec?.steps || 0);
+        const dist = isFuture ? 0 : (rec?.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(st));
+        if (!isFuture) {
           activeDays++;
-          const rec = store.days[toDateKey(cur)];
-          const st = rec?.steps || 0;
-          sumSteps += st;
-          sumDist += rec?.distanceKm || estimateDistanceKm(st);
-          if (st >= settings.circleSteps) gDays++;
+          totalSteps += st;
+          totalDist += dist;
+          if (st >= settings.circleSteps) totalGoalDays++;
         }
         items.push({
-          label: `${wStart.getMonth() + 1}/${wStart.getDate()}`,
-          fullLabel: `${formatShortDate(toDateKey(wStart))} ~ ${formatShortDate(toDateKey(wEnd))} (일평균 ${formatNumber(activeDays ? sumSteps / activeDays : 0)}보)`,
-          startKey: toDateKey(wStart),
-          endKey: toDateKey(wEnd),
-          anchorDate: new Date(wEnd.getFullYear(), wEnd.getMonth(), wEnd.getDate()),
-          steps: sumSteps,
-          avgSteps: activeDays ? Math.round(sumSteps / activeDays) : 0,
-          dist: Number(sumDist.toFixed(2)),
-          goalDays: gDays,
-          daysCount: activeDays || 1
+          label: dayNames[i],
+          fullLabel: `${formatShortDate(key)} (${dayNames[i]})`,
+          startKey: key,
+          endKey: key,
+          anchorDate: cur,
+          steps: st,
+          dist: Number(dist.toFixed(2)),
+          color: getBadgeInfo(st, isFuture).color
         });
       }
+      labelIndices = new Set([0, 1, 2, 3, 4, 5, 6]);
+
+      document.getElementById('statPeriodTitle').textContent = title;
+      document.getElementById('statTotalSteps').textContent = formatNumber(totalSteps);
+      document.getElementById('statTotalDist').textContent = `${totalDist.toFixed(1)} km`;
+      document.getElementById('statKpi3Label').textContent = '일평균 걸음';
+      document.getElementById('statAvgSteps').textContent = formatNumber(activeDays ? totalSteps / activeDays : 0);
+      document.getElementById('statKpi4Label').textContent = '1만보 달성';
+      document.getElementById('statGoalDays').textContent = `${totalGoalDays}일`;
+      document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
+      document.getElementById('chartTitle').textContent = '주간 걸음수 (월 ~ 일)';
     } else {
-      const months = 6;
-      const baseMonth = today.getMonth() + statOffset * months;
-      const firstDt = new Date(today.getFullYear(), baseMonth - (months - 1), 1);
-      const lastDt = new Date(today.getFullYear(), baseMonth, 1);
-      title = `${firstDt.getFullYear()}.${firstDt.getMonth() + 1} ~ ${lastDt.getFullYear()}.${lastDt.getMonth() + 1}`;
-      for (let m = months - 1; m >= 0; m--) {
-        const dt = new Date(today.getFullYear(), baseMonth - m, 1);
-        const y = dt.getFullYear();
-        const mo = dt.getMonth();
-        const lastDay = new Date(y, mo + 1, 0).getDate();
-        let sumSteps = 0, sumDist = 0, gDays = 0, activeDays = 0;
-        for (let day = 1; day <= lastDay; day++) {
-          const cur = new Date(y, mo, day);
-          if (cur > today) continue;
+      // Monthly: 1st ~ last day of month (28~31 bars)
+      const targetMonthDt = new Date(todayClean.getFullYear(), todayClean.getMonth() + statOffset, 1);
+      const y = targetMonthDt.getFullYear();
+      const mo = targetMonthDt.getMonth();
+      const lastDay = new Date(y, mo + 1, 0).getDate();
+      statCurrentAnchorDate = targetMonthDt;
+      title = `${y}년 ${mo + 1}월`;
+
+      let totalSteps = 0, totalDist = 0, totalGoalDays = 0, activeDays = 0;
+      for (let day = 1; day <= lastDay; day++) {
+        const cur = new Date(y, mo, day);
+        const key = toDateKey(cur);
+        const isFuture = key > todayKey;
+        const rec = store.days[key];
+        const st = isFuture ? 0 : Number(rec?.steps || 0);
+        const dist = isFuture ? 0 : (rec?.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(st));
+        if (!isFuture) {
           activeDays++;
-          const rec = store.days[toDateKey(cur)];
-          const st = rec?.steps || 0;
-          sumSteps += st;
-          sumDist += rec?.distanceKm || estimateDistanceKm(st);
-          if (st >= settings.circleSteps) gDays++;
+          totalSteps += st;
+          totalDist += dist;
+          if (st >= settings.circleSteps) totalGoalDays++;
         }
         items.push({
-          label: `${mo + 1}월`,
-          fullLabel: `${y}년 ${mo + 1}월 (일평균 ${formatNumber(activeDays ? sumSteps / activeDays : 0)}보)`,
-          startKey: `${y}-${String(mo + 1).padStart(2, '0')}-01`,
-          endKey: `${y}-${String(mo + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
-          anchorDate: new Date(y, mo, 1),
-          steps: sumSteps,
-          avgSteps: activeDays ? Math.round(sumSteps / activeDays) : 0,
-          dist: Number(sumDist.toFixed(2)),
-          goalDays: gDays,
-          daysCount: activeDays || 1
+          label: `${day}`,
+          fullLabel: formatKoreanDate(key),
+          startKey: key,
+          endKey: key,
+          anchorDate: cur,
+          steps: st,
+          dist: Number(dist.toFixed(2)),
+          color: getBadgeInfo(st, isFuture).color
         });
       }
+      labelIndices = new Set([0, 4, 9, 14, 19, 24, lastDay - 1]);
+
+      document.getElementById('statPeriodTitle').textContent = title;
+      document.getElementById('statTotalSteps').textContent = formatNumber(totalSteps);
+      document.getElementById('statTotalDist').textContent = `${totalDist.toFixed(1)} km`;
+      document.getElementById('statKpi3Label').textContent = '일평균 걸음';
+      document.getElementById('statAvgSteps').textContent = formatNumber(activeDays ? totalSteps / activeDays : 0);
+      document.getElementById('statKpi4Label').textContent = '1만보 달성';
+      document.getElementById('statGoalDays').textContent = `${totalGoalDays}일`;
+      document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
+      document.getElementById('chartTitle').textContent = `월간 일별 걸음수 (1일 ~ ${lastDay}일)`;
     }
 
     statItems = items;
     statSelectedIdx = items.length - 1;
 
-    document.getElementById('statPeriodTitle').textContent = title;
-    const totalSteps = items.reduce((a, b) => a + b.steps, 0);
-    const totalDist = items.reduce((a, b) => a + b.dist, 0);
-    const totalDays = items.reduce((a, b) => a + b.daysCount, 0);
-    const totalGoalDays = items.reduce((a, b) => a + b.goalDays, 0);
-
-    document.getElementById('statTotalSteps').textContent = formatNumber(totalSteps);
-    document.getElementById('statTotalDist').textContent = `${totalDist.toFixed(1)} km`;
-    document.getElementById('statAvgSteps').textContent = formatNumber(totalDays ? totalSteps / totalDays : 0);
-    document.getElementById('statGoalDays').textContent = `${totalGoalDays}일`;
-    document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
-    document.getElementById('chartTitle').textContent =
-      statPeriod === 'daily' ? '일별 걸음수' : statPeriod === 'weekly' ? '주간별 일평균 걸음수' : '월간별 일평균 걸음수';
-
     renderBarChart(
       document.getElementById('stepsChartWrap'),
       items.map((it) => ({
         label: it.label,
-        value: statPeriod === 'daily' ? it.steps : it.avgSteps,
-        color: getBadgeInfo(statPeriod === 'daily' ? it.steps : it.avgSteps).color,
-        tooltip: `${it.fullLabel} · ${formatNumber(it.steps)}보 (${it.dist.toFixed(1)}km)`
+        value: it.steps,
+        color: it.color,
+        tooltip: `${it.fullLabel} · ${formatNumber(it.steps)}보 (${it.dist.toFixed(2)}km)`
       })),
-      { goalLine: settings.circleSteps, midLine: settings.triangleSteps, unit: '보' }
+      {
+        goalLine: showGoalLines ? settings.circleSteps : null,
+        midLine: showGoalLines ? settings.triangleSteps : null,
+        unit: '보',
+        labelIndices
+      }
     );
 
     renderBarChart(
@@ -1253,7 +1345,7 @@
         color: 'var(--blue)',
         tooltip: `${it.fullLabel} · ${it.dist.toFixed(2)} km`
       })),
-      { unit: 'km', compact: true }
+      { unit: 'km', compact: true, labelIndices }
     );
   }
 
@@ -1290,7 +1382,8 @@
 
     const n = series.length;
     const stepX = plotW / n;
-    const barW = Math.max(8, Math.min(28, stepX * 0.6));
+    const barW = Math.max(4.5, Math.min(28, stepX * (n > 16 ? 0.68 : 0.58)));
+    const barRx = barW < 7 ? 2 : 4;
     const yFor = (val) => padT + plotH - (val / maxVal) * plotH;
 
     let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%">`;
@@ -1298,9 +1391,11 @@
     [0, 0.5, 1].forEach((t) => {
       const v = maxVal * t;
       const y = yFor(v);
-      const lbl = opts.unit === 'km' ? v.toFixed(0) : (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : Math.round(v));
+      const lbl = opts.unit === 'km'
+        ? (v < 10 && v > 0 ? v.toFixed(1) : v.toFixed(0))
+        : (v >= 1000 ? `${(v / 1000).toFixed(v < 5000 ? 1 : 0)}k` : Math.round(v));
       svg += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--line)" stroke-width="1" />`;
-      svg += `<text x="${padL - 6}" y="${y + 4.5}" text-anchor="end" font-size="12" font-weight="650" fill="var(--muted)">${lbl}</text>`;
+      svg += `<text x="${padL - 6}" y="${y + 4.5}" text-anchor="end" font-size="11.5" font-weight="650" fill="var(--muted)">${lbl}</text>`;
     });
 
     if (opts.goalLine && opts.goalLine <= maxVal) {
@@ -1316,11 +1411,16 @@
       const cx = padL + idx * stepX + stepX / 2;
       const x = cx - barW / 2;
       const rawH = (s.value / maxVal) * plotH;
-      const barH = s.value > 0 ? Math.max(6, rawH) : 2;
+      const barH = s.value > 0 ? Math.max(4, rawH) : 2;
       const y = padT + plotH - barH;
-      svg += `<rect class="chart-bar" data-idx="${idx}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${s.color}" style="cursor:pointer" />`;
-      if (n <= 8 || idx % 2 === 0 || idx === n - 1) {
-        svg += `<text x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="11.5" font-weight="650" fill="var(--muted)">${s.label}</text>`;
+      svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="${barRx}" fill="${s.color}" pointer-events="none" />`;
+      // Full-slot transparent tap target so narrow 24h / 31d bars are effortless to tap on mobile
+      svg += `<rect class="chart-bar" data-idx="${idx}" x="${(padL + idx * stepX).toFixed(1)}" y="${padT}" width="${stepX.toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:pointer" />`;
+      const showLabel = opts.labelIndices
+        ? opts.labelIndices.has(idx)
+        : (n <= 8 || idx % 2 === 0 || idx === n - 1);
+      if (showLabel) {
+        svg += `<text x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="11" font-weight="650" fill="var(--muted)">${s.label}</text>`;
       }
     });
 
@@ -2181,19 +2281,21 @@
     }
 
     if (period === 'weekly') {
-      // Sun..Sat week matching renderStats weekly view
-      const end = new Date(d);
-      end.setDate(d.getDate() + (6 - d.getDay()));
-      const start = new Date(end);
-      start.setDate(end.getDate() - 6);
-      const curWeekEnd = new Date(todayClean);
-      curWeekEnd.setDate(todayClean.getDate() + (6 - todayClean.getDay()));
+      // Monday..Sunday week matching renderStats weekly view
+      const dow = d.getDay();
+      const monOff = dow === 0 ? -6 : 1 - dow;
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() + monOff);
+      const end = new Date(start);
+      end.setDate(start.getDate() + 6);
+      const curDow = todayClean.getDay();
+      const curMonOff = curDow === 0 ? -6 : 1 - curDow;
+      const curWeekStart = new Date(todayClean.getFullYear(), todayClean.getMonth(), todayClean.getDate() + curMonOff);
       return {
         startKey: toDateKey(start),
         endKey: toDateKey(end),
-        title: `${formatShortDate(toDateKey(start))} ~ ${formatShortDate(toDateKey(end))}`,
+        title: `${formatShortDate(toDateKey(start))}(월) ~ ${formatShortDate(toDateKey(end))}(일)`,
         badge: '주간별',
-        canNext: end < curWeekEnd
+        canNext: start < curWeekStart
       };
     }
 
@@ -2471,10 +2573,7 @@
 
   function openStatMapOverlay() {
     statMapPeriod = statPeriod;
-    const picked = (statSelectedIdx >= 0 && statItems[statSelectedIdx])
-      ? statItems[statSelectedIdx]
-      : statItems[statItems.length - 1];
-    statMapAnchorDate = picked?.anchorDate ? new Date(picked.anchorDate) : new Date();
+    statMapAnchorDate = statCurrentAnchorDate ? new Date(statCurrentAnchorDate) : new Date();
 
     const overlay = document.getElementById('statMapOverlay');
     if (!overlay) return;
@@ -3812,7 +3911,13 @@
                 distanceKm: Math.max(Number(cld.distanceKm || 0), Number(loc.distanceKm || 0)),
                 durationMin: Math.max(Number(cld.durationMin || 0), Number(loc.durationMin || 0)),
                 calories: Math.max(Number(cld.calories || 0), Number(loc.calories || 0)),
-                memo: fbPendingSync ? (loc.memo ?? cld.memo ?? '') : (cld.memo || loc.memo || '')
+                memo: fbPendingSync ? (loc.memo ?? cld.memo ?? '') : (cld.memo || loc.memo || ''),
+                ...(Array.isArray(loc.hourlySteps) && loc.hourlySteps.length === 24
+                  ? { hourlySteps: loc.hourlySteps }
+                  : (Array.isArray(cld.hourlySteps) && cld.hourlySteps.length === 24 ? { hourlySteps: cld.hourlySteps } : {})),
+                ...(Array.isArray(loc.hourlyDistKm) && loc.hourlyDistKm.length === 24
+                  ? { hourlyDistKm: loc.hourlyDistKm }
+                  : (Array.isArray(cld.hourlyDistKm) && cld.hourlyDistKm.length === 24 ? { hourlyDistKm: cld.hourlyDistKm } : {}))
               };
             }
           });
