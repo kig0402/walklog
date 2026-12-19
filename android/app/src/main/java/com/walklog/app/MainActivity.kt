@@ -471,30 +471,41 @@ class MainActivity : AppCompatActivity() {
                 val startInstant = startDate.atStartOfDay(zone).toInstant()
                 val endInstant = today.plusDays(1).atStartOfDay(zone).toInstant()
 
-                // 1b. Hourly Steps & Distance for the last 30 days (for Daily 0~23h Stats chart)
+                // 1b. Hourly Steps & Distance for the last 30 days (granular records only; skip full-day summaries to avoid flat 24h smearing)
                 val hourlyStepsMap = hashMapOf<String, LongArray>()
                 val hourlyDistMap = hashMapOf<String, DoubleArray>()
                 try {
                     val hourlyStartInstant = today.minusDays(29).atStartOfDay(zone).toInstant()
-                    val hourlyResp = client.aggregateGroupByDuration(
-                        AggregateGroupByDurationRequest(
-                            metrics = setOf(StepsRecord.COUNT_TOTAL, DistanceRecord.DISTANCE_TOTAL),
-                            timeRangeFilter = TimeRangeFilter.between(hourlyStartInstant, endInstant),
-                            timeRangeSlicer = Duration.ofHours(1)
+                    val rawStepRecs = client.readRecords(
+                        ReadRecordsRequest(
+                            recordType = StepsRecord::class,
+                            timeRangeFilter = TimeRangeFilter.between(hourlyStartInstant, endInstant)
                         )
                     )
-                    for (hb in hourlyResp) {
-                        val hSteps = hb.result[StepsRecord.COUNT_TOTAL] ?: 0L
-                        val hDistKm = (hb.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0) / 1000.0
-                        if (hSteps > 0L || hDistKm > 0.0) {
-                            val hLdt = LocalDateTime.ofInstant(hb.startTime, zone)
-                            val dk = hLdt.toLocalDate().toString()
-                            val hr = hLdt.hour.coerceIn(0, 23)
-                            val sArr = hourlyStepsMap.getOrPut(dk) { LongArray(24) }
-                            val dArr = hourlyDistMap.getOrPut(dk) { DoubleArray(24) }
-                            sArr[hr] += hSteps
-                            dArr[hr] += hDistKm
-                        }
+                    for (sr in rawStepRecs.records) {
+                        val spanMin = Duration.between(sr.startTime, sr.endTime).toMinutes()
+                        if (spanMin > 180L || sr.count <= 0L) continue
+                        val hLdt = LocalDateTime.ofInstant(sr.startTime, zone)
+                        val dk = hLdt.toLocalDate().toString()
+                        val hr = hLdt.hour.coerceIn(0, 23)
+                        val sArr = hourlyStepsMap.getOrPut(dk) { LongArray(24) }
+                        sArr[hr] += sr.count
+                    }
+                    val rawDistRecs = client.readRecords(
+                        ReadRecordsRequest(
+                            recordType = DistanceRecord::class,
+                            timeRangeFilter = TimeRangeFilter.between(hourlyStartInstant, endInstant)
+                        )
+                    )
+                    for (dr in rawDistRecs.records) {
+                        val spanMin = Duration.between(dr.startTime, dr.endTime).toMinutes()
+                        val km = dr.distance.inMeters / 1000.0
+                        if (spanMin > 180L || km <= 0.0) continue
+                        val hLdt = LocalDateTime.ofInstant(dr.startTime, zone)
+                        val dk = hLdt.toLocalDate().toString()
+                        val hr = hLdt.hour.coerceIn(0, 23)
+                        val dArr = hourlyDistMap.getOrPut(dk) { DoubleArray(24) }
+                        dArr[hr] += km
                     }
                 } catch (_: Exception) {
                 }

@@ -1119,10 +1119,23 @@
   let statCurrentAnchorDate = new Date();
 
   function getHourlyBarColor(steps) {
-    if (steps >= 2000) return 'var(--circle)';
-    if (steps >= 1000) return 'var(--blue)';
-    if (steps >= 300) return 'var(--triangle)';
-    return 'var(--mid)';
+    if (steps >= 1500) return 'var(--circle)';
+    if (steps >= 500) return 'var(--blue)';
+    if (steps > 0) return '#38bdf8';
+    return 'var(--line)';
+  }
+
+  function isSmearedFlatHourly(arr) {
+    if (!Array.isArray(arr) || arr.length !== 24) return false;
+    let minV = Infinity, maxV = 0, nonZero = 0;
+    for (let i = 0; i < 24; i++) {
+      const v = Number(arr[i] || 0);
+      if (v > 0) nonZero++;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    // Health Connect smears full-day summary records evenly across all 24 hours (e.g. 47 x 24)
+    return nonZero >= 22 && maxV > 0 && (maxV - minV) <= Math.max(3, maxV * 0.08);
   }
 
   function buildHourlyDataForDate(dateKey) {
@@ -1130,7 +1143,12 @@
     const hSteps = new Array(24).fill(0);
     const hDist = new Array(24).fill(0);
 
-    if (rec && Array.isArray(rec.hourlySteps) && rec.hourlySteps.length === 24) {
+    if (
+      rec &&
+      Array.isArray(rec.hourlySteps) &&
+      rec.hourlySteps.length === 24 &&
+      !isSmearedFlatHourly(rec.hourlySteps)
+    ) {
       let sum = 0;
       for (let h = 0; h < 24; h++) {
         hSteps[h] = Math.max(0, Number(rec.hourlySteps[h] || 0));
@@ -1216,10 +1234,12 @@
       const pct = Math.min(999, Math.round((daySteps / (settings.circleSteps || 10000)) * 100));
       document.getElementById('statGoalDays').textContent = `${pct}%`;
       document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
-      document.getElementById('chartTitle').textContent = '시간대별 걸음수 (0시 ~ 23시)';
+      document.getElementById('chartTitle').textContent = '시간대별 걸음수';
+      const legendEl = document.querySelector('#tab-stats .chart-legend-mini');
+      if (legendEl) legendEl.classList.add('hidden');
 
       if (daySteps > 0 && !hasExactHourly) {
-        tooltipEl.textContent = '※ 시간대별 정밀 그래프는 최신 APK(v1.0.14) 설치 후 동기화(↻)하면 자동 표시됩니다.';
+        tooltipEl.textContent = '※ 삼성 헬스 시간대별 기록이 있는 시간만 표시됩니다 (최신 APK 동기화 시 반영).';
         tooltipEl.classList.remove('hidden');
       }
     } else if (statPeriod === 'weekly') {
@@ -1271,6 +1291,8 @@
       document.getElementById('statGoalDays').textContent = `${totalGoalDays}일`;
       document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
       document.getElementById('chartTitle').textContent = '주간 걸음수 (월 ~ 일)';
+      const legendEl = document.querySelector('#tab-stats .chart-legend-mini');
+      if (legendEl) legendEl.classList.remove('hidden');
     } else {
       // Monthly: 1st ~ last day of month (28~31 bars)
       const targetMonthDt = new Date(todayClean.getFullYear(), todayClean.getMonth() + statOffset, 1);
@@ -1316,6 +1338,8 @@
       document.getElementById('statGoalDays').textContent = `${totalGoalDays}일`;
       document.getElementById('statStreakBadge').textContent = `연속 1만보 ${calcStreak()}일`;
       document.getElementById('chartTitle').textContent = `월간 일별 걸음수 (1일 ~ ${lastDay}일)`;
+      const legendEl = document.querySelector('#tab-stats .chart-legend-mini');
+      if (legendEl) legendEl.classList.remove('hidden');
     }
 
     statItems = items;
@@ -1370,20 +1394,22 @@
   function renderBarChart(container, series, opts = {}) {
     const w = Math.max(300, Math.round(container.clientWidth || 340));
     const h = opts.compact ? 156 : 216;
-    const padL = 40, padR = 8, padT = 16, padB = 28;
-    const plotW = w - padL - padR;
-    const plotH = h - padT - padB;
-
     const maxVal = Math.max(
       opts.goalLine ? opts.goalLine * 1.15 : 1,
       ...series.map((s) => s.value),
       1
     );
+    const padL = maxVal >= 10000 ? 30 : 24;
+    const padR = 4;
+    const padT = 14;
+    const padB = 26;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
 
     const n = series.length;
     const stepX = plotW / n;
-    const barW = Math.max(4.5, Math.min(28, stepX * (n > 16 ? 0.68 : 0.58)));
-    const barRx = barW < 7 ? 2 : 4;
+    const barW = Math.max(5.5, Math.min(28, stepX * (n > 16 ? 0.62 : 0.56)));
+    const barRx = barW < 7 ? 2.5 : 4;
     const yFor = (val) => padT + plotH - (val / maxVal) * plotH;
 
     let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%">`;
@@ -1395,7 +1421,7 @@
         ? (v < 10 && v > 0 ? v.toFixed(1) : v.toFixed(0))
         : (v >= 1000 ? `${(v / 1000).toFixed(v < 5000 ? 1 : 0)}k` : Math.round(v));
       svg += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--line)" stroke-width="1" />`;
-      svg += `<text x="${padL - 6}" y="${y + 4.5}" text-anchor="end" font-size="11.5" font-weight="650" fill="var(--muted)">${lbl}</text>`;
+      svg += `<text x="${padL - 4}" y="${y + 4}" text-anchor="end" font-size="11" font-weight="650" fill="var(--muted)">${lbl}</text>`;
     });
 
     if (opts.goalLine && opts.goalLine <= maxVal) {
