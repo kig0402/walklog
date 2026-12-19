@@ -3061,7 +3061,8 @@
     attachHorizontalSwipe(
       document.getElementById('calendarSwipeArea'),
       () => stepCalendarMonth(1),   // swipe left -> next month (blocked past current month)
-      () => stepCalendarMonth(-1)   // swipe right -> previous month
+      () => stepCalendarMonth(-1),  // swipe right -> previous month
+      { canSwipeLeft: () => !isCalendarAtCurrentOrFutureMonth() }
     );
 
     // Infinite scroll + sticky month header summary sync for Agenda list
