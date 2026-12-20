@@ -992,11 +992,12 @@
     pill.innerHTML = `${getBadgeSvg(badge.type, 14)}<span>${badge.label}</span>`;
     pill.className = `badge-pill ${badge.cls}`;
 
-    const circumference = 2 * Math.PI * 84;
-    const offset = circumference * (1 - Math.min(1, steps / settings.circleSteps));
-    const ring = document.getElementById('ringProgress');
-    ring.style.strokeDashoffset = offset.toFixed(2);
-    ring.style.stroke = badge.color || 'var(--blue)';
+    const gauge = document.getElementById('gaugeProgress');
+    if (gauge) {
+      const fillPct = Math.min(100, Math.max(0, (steps / (settings.circleSteps || 10000)) * 100));
+      gauge.style.width = `${fillPct.toFixed(1)}%`;
+      gauge.style.backgroundColor = badge.color || 'var(--blue)';
+    }
 
     // Day's sessions
     document.getElementById('todaySessionHeading').textContent = `${headingTitle}의 산책 · 걷기 기록`;

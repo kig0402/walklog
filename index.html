@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.18" />
+  <link rel="stylesheet" href="styles.css?v=2.0.19" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -85,15 +85,17 @@
             <span id="todayBadgePill" class="badge-pill badge-none">기록 대기</span>
           </div>
 
-          <div class="ring-container">
-            <svg class="progress-ring" viewBox="0 0 200 200">
-              <circle class="ring-bg" cx="100" cy="100" r="84" />
-              <circle id="ringProgress" class="ring-fg" cx="100" cy="100" r="84" stroke-dasharray="527.79" stroke-dashoffset="527.79" />
-            </svg>
-            <div class="ring-center">
-              <div id="todayStepsValue" class="hero-steps">0</div>
-              <div class="hero-goal-label">/ <span id="goalStepsLabel">10,000</span> 걸음</div>
-              <div id="todayPercentLabel" class="hero-percent">0% 달성</div>
+          <div class="hero-gauge-wrap">
+            <div class="hero-gauge-head">
+              <div class="hero-steps-inline">
+                <strong id="todayStepsValue" class="hero-steps">0</strong>
+                <span class="hero-goal-label">/ <span id="goalStepsLabel">10,000</span> 걸음</span>
+              </div>
+              <span id="todayPercentLabel" class="hero-percent">0% 달성</span>
+            </div>
+            <div class="hero-gauge-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+              <div id="gaugeProgress" class="hero-gauge-fill" style="width: 0%"></div>
+              <span class="hero-gauge-tick" style="left: 50%" aria-hidden="true"></span>
             </div>
           </div>
 
@@ -641,6 +643,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="gpsFilter.js?v=1.0.1"></script>
-  <script src="app.js?v=2.0.36"></script>
+  <script src="app.js?v=2.0.37"></script>
 </body>
 </html>

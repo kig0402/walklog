@@ -223,22 +223,70 @@ body[data-view="today"] .t3-h1 {
 
 body[data-view="today"] .hero-card {
   flex: none;
-  padding: 10px 14px 11px;
+  padding: 11px 14px 12px;
 }
 
-body[data-view="today"] .ring-container {
-  width: 132px;
-  height: 132px;
-  margin: 2px 0 8px;
+.hero-gauge-wrap {
+  width: 100%;
+  margin: 6px 0 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hero-gauge-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hero-steps-inline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
 }
 
 body[data-view="today"] .hero-steps {
-  font-size: 27px;
+  font-size: 30px;
+  font-weight: 850;
+  letter-spacing: -0.03em;
+  line-height: 1;
 }
 
 body[data-view="today"] .hero-goal-label {
-  font-size: 11px;
-  margin-top: 2px;
+  font-size: 12.5px;
+  margin-top: 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.hero-gauge-track {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.hero-gauge-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--blue);
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease;
+}
+
+.hero-gauge-tick {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1.5px;
+  background: rgba(148, 163, 184, 0.45);
+  pointer-events: none;
 }
 
 body[data-view="today"] .hero-percent {
