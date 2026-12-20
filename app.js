@@ -643,8 +643,66 @@
     saveStore();
   }
 
+  function renderHealthConnectSettingsStatus() {
+    const box = document.getElementById('hcStatusBox');
+    if (!box) return;
+    if (!isNative()) {
+      box.className = 'hc-status-box is-web';
+      box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>웹 브라우저 모드 (안드로이드 APK에서 연동)</span></div>`;
+      return;
+    }
+    try {
+      const status = JSON.parse(window.WalkLogNative.getHealthConnectStatus());
+      if (!status.available) {
+        box.className = 'hc-status-box is-warn';
+        box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>헬스 커넥트 미설치 또는 비활성화</span></div>`;
+        return;
+      }
+      const perms = status.permissions;
+      if (perms && typeof perms === 'object') {
+        const items = [
+          { key: 'steps', label: '걸음수' },
+          { key: 'distance', label: '거리' },
+          { key: 'exercise', label: '운동' },
+          { key: 'calories', label: '칼로리' },
+          { key: 'routes', label: '운동 경로' }
+        ];
+        const denied = items.filter((it) => !perms[it.key]);
+        const allOk = denied.length === 0;
+        box.className = `hc-status-box ${allOk ? 'is-ok' : 'is-warn'}`;
+        const title = allOk
+          ? '정상 연결됨 (모든 권한 허용)'
+          : (denied.length === items.length ? '연결 필요 (권한 미허용)' : `일부 권한 거절됨 (${denied.map((d) => d.label).join(', ')})`);
+        const chipsHtml = items
+          .map((it) => {
+            const ok = Boolean(perms[it.key]);
+            return `<span class="hc-perm-chip ${ok ? 'ok' : 'denied'}">${ok ? '✓' : '✕'} ${it.label}</span>`;
+          })
+          .join('');
+        box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>${title}</span></div><div class="hc-perm-chips">${chipsHtml}</div>`;
+        return;
+      }
+      // Fallback for older APK without granular permissions map
+      if (status.hasPermissions) {
+        box.className = 'hc-status-box is-ok';
+        box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>정상 연결됨 (세부 권한 표시는 최신 APK 설치 후 지원)</span></div>`;
+      } else {
+        box.className = 'hc-status-box is-warn';
+        box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>권한 미허용 · 위 [권한 요청]을 눌러주세요</span></div>`;
+      }
+    } catch {
+      box.className = 'hc-status-box is-warn';
+      box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>연결 상태를 확인할 수 없습니다</span></div>`;
+    }
+  }
+
+  window.onHealthStatusRefreshed = function () {
+    renderHealthConnectSettingsStatus();
+  };
+
   // ---------------- Native Health Connect Bridge ----------------
   function checkNativeStatus() {
+    renderHealthConnectSettingsStatus();
     const banner = document.getElementById('hcBanner');
     const title = document.getElementById('hcBannerTitle');
     const desc = document.getElementById('hcBannerDesc');
@@ -3238,6 +3296,7 @@
       document.getElementById('setCircle').value = settings.circleSteps;
       document.getElementById('setTriangle').value = settings.triangleSteps;
       document.getElementById('setX').value = settings.xSteps;
+      renderHealthConnectSettingsStatus();
       document.getElementById('settingsModal').classList.remove('hidden');
     });
 

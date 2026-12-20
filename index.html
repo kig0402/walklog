@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.19" />
+  <link rel="stylesheet" href="styles.css?v=2.0.20" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -458,8 +458,8 @@
           <h4>🔥 Firebase 클라우드 자동동기화</h4>
           <p id="settingsFbStatus" class="hint-text" style="margin:0 0 10px;">로그인하면 산책 기록과 GPS 경로가 클라우드에 자동 저장·동기화됩니다. (하루투두 계정 그대로 사용 가능)</p>
           <div class="settings-btn-grid">
-            <button id="btnOpenFbModal" class="btn-blue btn-sm">Firebase 로그인 / 관리</button>
-            <button id="btnFbSyncNowSettings" class="btn-soft btn-sm hidden">지금 클라우드 동기화</button>
+            <button id="btnOpenFbModal" class="btn-blue btn-sm">Firebase 관리</button>
+            <button id="btnFbSyncNowSettings" class="btn-soft btn-sm hidden">지금 동기화</button>
           </div>
         </div>
 
@@ -486,9 +486,10 @@
         <div class="settings-section">
           <h4>📱 삼성 건강 (헬스 커넥트)</h4>
           <div class="settings-btn-grid">
-            <button id="btnRequestHcPerm" class="btn-blue btn-sm">헬스 커넥트 권한 요청</button>
-            <button id="btnOpenHcSettings" class="btn-soft btn-sm">헬스 커넥트 설정 열기</button>
+            <button id="btnRequestHcPerm" class="btn-blue btn-sm">권한 요청</button>
+            <button id="btnOpenHcSettings" class="btn-soft btn-sm">헬스 커넥트 설정</button>
           </div>
+          <div id="hcStatusBox" class="hc-status-box"></div>
         </div>
 
         <div class="settings-section">
@@ -504,13 +505,13 @@
         <div class="settings-section">
           <h4>💾 데이터 관리</h4>
           <div class="settings-btn-grid">
-            <label class="btn-soft btn-sm" for="gpxFileInput">GPX 경로 불러오기</label>
+            <label class="btn-soft btn-sm" for="gpxFileInput">GPX 불러오기</label>
             <input id="gpxFileInput" type="file" accept=".gpx,application/gpx+xml" class="hidden" />
             <button id="btnExportJson" class="btn-soft btn-sm">백업 내보내기</button>
             <label class="btn-soft btn-sm" for="importJsonInput">백업 불러오기</label>
             <input id="importJsonInput" type="file" accept=".json,application/json" class="hidden" />
-            <button id="btnHardRefresh" class="btn-soft btn-sm">앱 최신버전 새로고침</button>
-            <a id="btnApkDownload" href="https://github.com/kig0402/walklog/releases/download/latest-apk/walklog.apk" target="_blank" rel="noopener" class="btn-soft btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;">최신 APK 다운로드</a>
+            <button id="btnHardRefresh" class="btn-soft btn-sm">최신버전 새로고침</button>
+            <a id="btnApkDownload" href="https://github.com/kig0402/walklog/releases/download/latest-apk/walklog.apk" target="_blank" rel="noopener" class="btn-soft btn-sm btn-span-full" style="text-decoration:none;">최신 APK 다운로드</a>
           </div>
           <p class="hint-text">※ GPX는 삼성 헬스·가민 등에서 내보낸 GPS 경로 파일(.gpx)을 지도에 합치는 기능입니다.</p>
         </div>
@@ -643,6 +644,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="gpsFilter.js?v=1.0.1"></script>
-  <script src="app.js?v=2.0.37"></script>
+  <script src="app.js?v=2.0.38"></script>
 </body>
 </html>

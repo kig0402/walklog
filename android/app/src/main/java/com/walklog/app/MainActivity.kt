@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private var healthConnectClient: HealthConnectClient? = null
     @Volatile private var hcAvailable: Boolean = false
     @Volatile private var hcHasPermissions: Boolean = false
+    @Volatile private var hcGrantedSet: Set<String> = emptySet()
     private var pendingRouteSessionId: String? = null
     private var pendingStartTracking: Boolean = false
     private var pendingBackupContent: String? = null
@@ -101,6 +102,7 @@ class MainActivity : AppCompatActivity() {
     private val healthPermissionLauncher = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
     ) { granted ->
+        hcGrantedSet = granted
         val ok = granted.contains(HealthPermission.getReadPermission(StepsRecord::class))
         hcHasPermissions = ok
         evalJs("window.onHealthPermissionsResult && window.onHealthPermissionsResult($ok);")
@@ -415,9 +417,14 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val granted = client.permissionController.getGrantedPermissions()
+                hcGrantedSet = granted
                 hcHasPermissions = granted.contains(HealthPermission.getReadPermission(StepsRecord::class))
             } catch (_: Exception) {
+                hcGrantedSet = emptySet()
                 hcHasPermissions = false
+            }
+            if (pageFinishedLoaded) {
+                evalJs("window.onHealthStatusRefreshed && window.onHealthStatusRefreshed();")
             }
         }
     }
@@ -739,9 +746,18 @@ class MainActivity : AppCompatActivity() {
     inner class WalkLogBridge {
         @JavascriptInterface
         fun getHealthConnectStatus(): String {
+            val granted = hcGrantedSet
+            val perms = JSONObject().apply {
+                put("steps", granted.contains(HealthPermission.getReadPermission(StepsRecord::class)))
+                put("distance", granted.contains(HealthPermission.getReadPermission(DistanceRecord::class)))
+                put("exercise", granted.contains(HealthPermission.getReadPermission(ExerciseSessionRecord::class)))
+                put("calories", granted.contains(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)))
+                put("routes", granted.contains("android.permission.health.READ_EXERCISE_ROUTES"))
+            }
             return JSONObject().apply {
                 put("available", hcAvailable)
                 put("hasPermissions", hcHasPermissions)
+                put("permissions", perms)
             }.toString()
         }
 
