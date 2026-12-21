@@ -957,10 +957,135 @@
     }
   };
 
+  function renderAutoWalkSettingsStatus() {
+    const box = document.getElementById('autoWalkStatusBox');
+    const toggleBtn = document.getElementById('btnToggleAutoWalk');
+    if (!box || !toggleBtn) return;
+
+    if (!isNative() || !window.WalkLogNative.getAutoWalkStatus) {
+      box.className = 'hc-status-box is-web';
+      box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>안드로이드 APK(v1.1.0+)에서 지원됩니다.</span></div>`;
+      toggleBtn.textContent = '자동 감지 켜기';
+      return;
+    }
+
+    try {
+      const st = JSON.parse(window.WalkLogNative.getAutoWalkStatus());
+      toggleBtn.textContent = st.enabled ? '자동 감지 끄기' : '자동 감지 켜기';
+      toggleBtn.className = st.enabled ? 'btn-soft btn-sm' : 'btn-blue btn-sm';
+
+      const allReady = st.enabled && st.hasActivityPerm && st.hasFineLocation && st.hasBgLocation;
+      box.className = `hc-status-box ${allReady ? 'is-ok' : (st.enabled ? 'is-warn' : 'is-web')}`;
+
+      const badge = (ok, label) => `<span class="hc-perm-chip ${ok ? 'ok' : 'missing'}">${ok ? '✓' : '✕'} ${label}</span>`;
+      const stateTitle = !st.enabled
+        ? '자동 산책 감지 꺼짐'
+        : allReady
+          ? `활성화됨 · 오늘 ${st.windowLabel}`
+          : '권한 확인 필요 (위치 「항상 허용」 권장)';
+
+      box.innerHTML = `
+        <div class="hc-status-head"><span class="hc-status-dot"></span><span>${stateTitle}</span></div>
+        <div class="hc-perm-chips">
+          ${badge(st.hasActivityPerm, '신체 활동')}
+          ${badge(st.hasFineLocation, '정확한 위치')}
+          ${badge(st.hasBgLocation, '위치 항상 허용')}
+        </div>`;
+    } catch {
+      box.className = 'hc-status-box is-web';
+      box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>상태 확인 불가</span></div>`;
+    }
+  }
+
+  function importPendingAutoWalks() {
+    if (!isNative() || !window.WalkLogNative.consumePendingAutoWalks) return;
+    try {
+      const raw = window.WalkLogNative.consumePendingAutoWalks();
+      const list = JSON.parse(raw || '[]');
+      if (!Array.isArray(list) || list.length === 0) return;
+
+      const gps = window.WalkLogGpsFilter;
+      let addedCount = 0;
+      list.forEach((s) => {
+        if (!s || !s.id) return;
+        if (store.sessions.some((x) => x.id === s.id)) return;
+
+        let route = Array.isArray(s.route) ? s.route : [];
+        let distKm = Number(s.distanceKm || 0);
+        if (gps && route.length > 1) {
+          const pts = route.map((p) => ({ lat: p[0], lng: p[1] }));
+          const smoothed = gps.processRouteForDisplay(pts);
+          route = smoothed.map((p) => [p.lat, p.lng]);
+          const m = gps.calculateRouteDistanceMeters(smoothed);
+          if (m > 0) distKm = Number((m / 1000).toFixed(2));
+        }
+
+        const session = {
+          id: s.id,
+          date: s.date,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          title: s.title || '자동 산책',
+          steps: Number(s.steps || 0),
+          distanceKm: distKm,
+          durationMin: Number(s.durationMin || 1),
+          source: 'gps',
+          route
+        };
+        store.sessions.unshift(session);
+
+        const curDay = store.days[session.date] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '', source: 'gps' };
+        const newSteps = Math.max(Number(curDay.steps || 0), Number(curDay.steps || 0) + session.steps);
+        store.days[session.date] = {
+          ...curDay,
+          steps: newSteps,
+          distanceKm: Number(((Number(curDay.distanceKm || 0)) + distKm).toFixed(2)),
+          durationMin: Number(curDay.durationMin || 0) + session.durationMin,
+          calories: estimateCalories(newSteps),
+          source: curDay.source || 'gps'
+        };
+        addedCount++;
+      });
+
+      if (addedCount > 0) {
+        store.sessions.sort((a, b) => (b.startTime || b.date).localeCompare(a.startTime || a.date));
+        saveStore();
+        renderAll();
+        showToast(`자동 기록된 산책 ${addedCount}건을 불러왔습니다!`);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  window.onNativePendingAutoWalks = function () {
+    importPendingAutoWalks();
+  };
+
+  window.onAutoWalkStatusChanged = function () {
+    renderAutoWalkSettingsStatus();
+  };
+
   window.onNativeTrackingSnapshot = function (payload) {
     try {
       const snap = typeof payload === 'string' ? JSON.parse(payload) : payload;
       if (!snap) return;
+      // If background Auto-Walk started tracking while app was closed, attach live UI pill automatically!
+      if (snap.active && !liveWalk.active) {
+        liveWalk.active = true;
+        liveWalk.paused = !!snap.paused;
+        liveWalk.startTime = snap.startTime || Date.now();
+        liveWalk.elapsedSec = Math.max(0, Math.floor((Date.now() - liveWalk.startTime) / 1000));
+        if (!liveWalk.timerId) {
+          liveWalk.timerId = setInterval(() => {
+            if (!liveWalk.paused) {
+              liveWalk.elapsedSec++;
+              updateLiveUI();
+            }
+          }, 1000);
+        }
+        document.getElementById('liveFloatingPill').classList.remove('hidden');
+      }
       const gps = window.WalkLogGpsFilter;
       if (Array.isArray(snap.points) && snap.points.length > 0) {
         const cleaned = gps ? gps.filterLiveTrack(snap.points) : snap.points;
@@ -3297,8 +3422,37 @@
       document.getElementById('setTriangle').value = settings.triangleSteps;
       document.getElementById('setX').value = settings.xSteps;
       renderHealthConnectSettingsStatus();
+      renderAutoWalkSettingsStatus();
       document.getElementById('settingsModal').classList.remove('hidden');
     });
+
+    const btnToggleAutoWalk = document.getElementById('btnToggleAutoWalk');
+    if (btnToggleAutoWalk) {
+      btnToggleAutoWalk.addEventListener('click', () => {
+        if (!isNative() || !window.WalkLogNative.setAutoWalkEnabled) {
+          showToast('안드로이드 최신 APK(v1.1.0+)에서 사용할 수 있습니다.');
+          return;
+        }
+        try {
+          const st = JSON.parse(window.WalkLogNative.getAutoWalkStatus());
+          const next = !st.enabled;
+          window.WalkLogNative.setAutoWalkEnabled(next);
+          renderAutoWalkSettingsStatus();
+          showToast(next ? '자동 산책 감지를 켰습니다.' : '자동 산책 감지를 껐습니다.');
+        } catch {}
+      });
+    }
+
+    const btnOpenLocSet = document.getElementById('btnOpenLocationSettings');
+    if (btnOpenLocSet) {
+      btnOpenLocSet.addEventListener('click', () => {
+        if (isNative() && window.WalkLogNative.openAppLocationSettings) {
+          window.WalkLogNative.openAppLocationSettings();
+        } else {
+          showToast('안드로이드 앱에서 위치 설정을 열 수 있습니다.');
+        }
+      });
+    }
 
     document.getElementById('btnConfirmDeleteSession').addEventListener('click', executeDeleteSession);
 
@@ -4410,6 +4564,7 @@
     updateSyncSubtitle();
     renderAll();
     checkNativeStatus();
+    importPendingAutoWalks();
     initFirebase();
 
     if ('serviceWorker' in navigator) {

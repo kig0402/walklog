@@ -129,6 +129,15 @@ class MainActivity : AppCompatActivity() {
         evalJs("window.onExerciseRouteResult && window.onExerciseRouteResult($escaped);")
     }
 
+    private val autoWalkPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        if (AutoWalkManager.isEnabled(this)) {
+            AutoWalkManager.registerTransitions(this)
+        }
+        evalJs("window.onAutoWalkStatusChanged && window.onAutoWalkStatusChanged();")
+    }
+
     private val runtimePermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -354,9 +363,16 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshHealthConnectStatus()
         attachWalkServiceCallbacks()
+        if (AutoWalkManager.isEnabled(this) && AutoWalkManager.hasActivityPermission(this)) {
+            AutoWalkManager.registerTransitions(this)
+        }
         if (WalkTrackingService.isRunning) {
             pushTrackingSnapshotToWeb()
         }
+        if (AutoWalkManager.hasPendingWalks(this)) {
+            evalJs("window.onNativePendingAutoWalks && window.onNativePendingAutoWalks();")
+        }
+        evalJs("window.onAutoWalkStatusChanged && window.onAutoWalkStatusChanged();")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -372,6 +388,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         WalkTrackingService.onPointCallback = null
         WalkTrackingService.onStepCallback = null
+        WalkTrackingService.onAutoSavedCallback = null
         super.onDestroy()
     }
 
@@ -381,6 +398,9 @@ class MainActivity : AppCompatActivity() {
         }
         WalkTrackingService.onStepCallback = { stepCount ->
             evalJs("window.onNativeStepDelta && window.onNativeStepDelta($stepCount);")
+        }
+        WalkTrackingService.onAutoSavedCallback = {
+            evalJs("window.onNativePendingAutoWalks && window.onNativePendingAutoWalks();")
         }
     }
 
@@ -845,6 +865,64 @@ class MainActivity : AppCompatActivity() {
         fun updateWidgetSummary(date: String, steps: Long, distKm: Double, durationMin: Int) {
             WalkWidgetStore.saveToday(applicationContext, date, steps, distKm, durationMin)
             WalkWidgetProvider.updateAll(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun getAutoWalkStatus(): String {
+            return JSONObject().apply {
+                put("enabled", AutoWalkManager.isEnabled(applicationContext))
+                put("hasActivityPerm", AutoWalkManager.hasActivityPermission(applicationContext))
+                put("hasFineLocation", AutoWalkManager.hasFineLocation(applicationContext))
+                put("hasBgLocation", AutoWalkManager.hasBackgroundLocation(applicationContext))
+                put("inTimeWindow", KoreanHolidays.isWithinAutoWalkWindow())
+                put("windowLabel", KoreanHolidays.getTodayWindowLabel())
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun setAutoWalkEnabled(enabled: Boolean) {
+            runOnUiThread {
+                AutoWalkManager.setEnabled(applicationContext, enabled)
+                if (enabled) {
+                    val needed = mutableListOf<String>()
+                    if (!AutoWalkManager.hasActivityPermission(applicationContext) &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ) {
+                        needed.add(Manifest.permission.ACTIVITY_RECOGNITION)
+                    }
+                    if (!AutoWalkManager.hasFineLocation(applicationContext)) {
+                        needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    if (needed.isNotEmpty()) {
+                        autoWalkPermLauncher.launch(needed.toTypedArray())
+                    }
+                }
+                evalJs("window.onAutoWalkStatusChanged && window.onAutoWalkStatusChanged();")
+            }
+        }
+
+        @JavascriptInterface
+        fun openAppLocationSettings() {
+            runOnUiThread {
+                try {
+                    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", packageName, null)
+                    }
+                    startActivity(intent)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun consumePendingAutoWalks(): String {
+            return AutoWalkManager.consumePendingWalksJson(applicationContext)
         }
 
         @JavascriptInterface

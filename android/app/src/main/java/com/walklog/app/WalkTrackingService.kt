@@ -17,11 +17,17 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -33,6 +39,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         const val CHANNEL_ID = "walk_tracking_channel"
         const val NOTIF_ID = 2001
         const val ACTION_START = "com.walklog.app.ACTION_START_WALK"
+        const val ACTION_START_AUTO = "com.walklog.app.ACTION_START_AUTO_WALK"
         const val ACTION_STOP = "com.walklog.app.ACTION_STOP_WALK"
         const val ACTION_PAUSE = "com.walklog.app.ACTION_PAUSE_WALK"
         const val ACTION_RESUME = "com.walklog.app.ACTION_RESUME_WALK"
@@ -45,7 +52,9 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
         @Volatile var isRunning: Boolean = false
         @Volatile var isPaused: Boolean = false
+        @Volatile var isAutoStarted: Boolean = false
         @Volatile var startTimeMs: Long = 0L
+        @Volatile var lastMovementMs: Long = 0L
         @Volatile var distanceMeters: Double = 0.0
         @Volatile var steps: Int = 0
         @Volatile var lastAccuracy: Float = 0f
@@ -55,6 +64,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
         var onPointCallback: ((Double, Double, Float) -> Unit)? = null
         var onStepCallback: ((Int) -> Unit)? = null
+        var onAutoSavedCallback: (() -> Unit)? = null
 
         fun getSnapshotJson(): String {
             synchronized(lock) {
@@ -69,6 +79,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 return JSONObject().apply {
                     put("active", isRunning)
                     put("paused", isPaused)
+                    put("autoStarted", isAutoStarted)
                     put("startTime", startTimeMs)
                     put("distanceM", distanceMeters)
                     put("steps", steps)
@@ -83,6 +94,20 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var initialStepCount: Float? = null
     private var lastNotifUpdateMs: Long = 0L
+    private val idleHandler = Handler(Looper.getMainLooper())
+    private val idleCheckRunnable = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            if (isAutoStarted && !isPaused) {
+                val idleMs = System.currentTimeMillis() - lastMovementMs
+                if (idleMs >= AutoWalkManager.AUTO_STOP_IDLE_MS) {
+                    autoFinishAndSave()
+                    return
+                }
+            }
+            idleHandler.postDelayed(this, 30_000L)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -107,11 +132,16 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             }
             ACTION_RESUME -> {
                 isPaused = false
+                lastMovementMs = System.currentTimeMillis()
                 updateNotification(force = true)
                 return START_STICKY
             }
+            ACTION_START_AUTO -> {
+                startTracking(auto = true)
+                return START_STICKY
+            }
             else -> {
-                startTracking()
+                startTracking(auto = false)
                 return START_STICKY
             }
         }
@@ -123,17 +153,24 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startTracking() {
+    private fun startTracking(auto: Boolean = false) {
         synchronized(lock) {
             points.clear()
         }
         isRunning = true
         isPaused = false
+        isAutoStarted = auto
         startTimeMs = System.currentTimeMillis()
+        lastMovementMs = startTimeMs
         distanceMeters = 0.0
         steps = 0
         initialStepCount = null
         lastAccuracy = 0f
+
+        idleHandler.removeCallbacks(idleCheckRunnable)
+        if (auto) {
+            idleHandler.postDelayed(idleCheckRunnable, 30_000L)
+        }
 
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -172,9 +209,93 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     private fun stopTracking() {
         isRunning = false
         isPaused = false
+        isAutoStarted = false
+        idleHandler.removeCallbacks(idleCheckRunnable)
         try { locationManager?.removeUpdates(this) } catch (_: Exception) {}
         try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
         try { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
+    }
+
+    private fun autoFinishAndSave() {
+        val endMs = lastMovementMs.coerceAtLeast(startTimeMs + 60_000L)
+        val durMin = (((endMs - startTimeMs) / 60_000L).toInt()).coerceAtLeast(1)
+        val distKm = Math.round((distanceMeters / 1000.0) * 100.0) / 100.0
+        val finalSteps = if (steps > 0) steps else (distanceMeters / 0.72).toInt()
+
+        val routeArr = JSONArray()
+        synchronized(lock) {
+            for (p in points) {
+                val pt = JSONArray()
+                pt.put(p[0])
+                pt.put(p[1])
+                routeArr.put(pt)
+            }
+        }
+
+        // Only save meaningful walks (>= 100m or >= 150 steps or >= 3 GPS points)
+        if (distanceMeters >= 100.0 || finalSteps >= 150 || routeArr.length() >= 3) {
+            val zone = ZoneId.systemDefault()
+            val sLdt = LocalDateTime.ofInstant(Instant.ofEpochMilli(startTimeMs), zone)
+            val eLdt = LocalDateTime.ofInstant(Instant.ofEpochMilli(endMs), zone)
+            val isoFmt = DateTimeFormatter.ISO_LOCAL_DATE_TIME
+            val dateKey = sLdt.toLocalDate().toString()
+            val hour = sLdt.hour
+            val title = when {
+                hour >= 18 || hour < 5 -> "저녁 자동 산책"
+                hour < 12 -> "아침 자동 산책"
+                else -> "오후 자동 산책"
+            }
+
+            val sessionObj = JSONObject().apply {
+                put("id", "auto-gps-$startTimeMs")
+                put("date", dateKey)
+                put("startTime", sLdt.format(isoFmt))
+                put("endTime", eLdt.format(isoFmt))
+                put("title", title)
+                put("steps", finalSteps)
+                put("distanceKm", distKm)
+                put("durationMin", durMin)
+                put("source", "gps")
+                put("route", routeArr)
+            }
+            AutoWalkManager.enqueuePendingWalk(applicationContext, sessionObj)
+
+            val existing = WalkWidgetStore.loadToday(applicationContext)
+            WalkWidgetStore.saveToday(
+                applicationContext,
+                dateKey,
+                existing.steps + finalSteps,
+                existing.distanceKm + distKm,
+                existing.durationMin + durMin
+            )
+            WalkWidgetProvider.updateAll(applicationContext)
+            showAutoSavedNotification(title, distKm, durMin, finalSteps)
+            onAutoSavedCallback?.invoke()
+        }
+
+        stopTracking()
+        stopSelf()
+    }
+
+    private fun showAutoSavedNotification(title: String, distKm: Double, durMin: Int, finalSteps: Int) {
+        val doneChannel = "walk_autosaved_channel"
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(doneChannel, "산책 자동 저장 알림", NotificationManager.IMPORTANCE_DEFAULT)
+            mgr.createNotificationChannel(ch)
+        }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(this, 2003, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notif = NotificationCompat.Builder(this, doneChannel)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("$title 자동 저장 완료")
+            .setContentText(String.format("%.2f km · %d분 · %,d걸음 (5분 정지 감지)", distKm, durMin, finalSteps))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        mgr.notify(2003, notif)
     }
 
     override fun onLocationChanged(location: Location) {
@@ -205,6 +326,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         }
 
         if (added) {
+            lastMovementMs = now
             onPointCallback?.invoke(lat, lng, location.accuracy)
             updateNotification(force = false)
         }
@@ -218,6 +340,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             val delta = (total - (initialStepCount ?: total)).toInt().coerceAtLeast(0)
             if (delta > steps) {
                 steps = delta
+                lastMovementMs = System.currentTimeMillis()
                 onStepCallback?.invoke(steps)
                 updateNotification(force = false)
             }
@@ -263,11 +386,12 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         )
 
         val km = String.format("%.2f km", distanceMeters / 1000.0)
+        val titleText = if (isAutoStarted) "산책로그 · 자동 산책 기록 중" else "산책로그 · 실시간 산책 기록 중"
         val statusText = if (isPaused) "일시정지됨 · $km · ${steps}걸음" else "$km · ${steps}걸음 · 화면 꺼도 기록 중"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("산책로그 · 실시간 산책 기록 중")
+            .setContentTitle(titleText)
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

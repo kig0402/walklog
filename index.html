@@ -493,6 +493,19 @@
         </div>
 
         <div class="settings-section">
+          <h4>🚶 자동 산책 감지 (5분 걷기 → 자동 기록)</h4>
+          <p class="hint-text" style="margin:0 0 8px;">
+            평일(월~금) <strong>18:00~23:00</strong> · 주말/공휴일 <strong>06:00~23:00</strong><br/>
+            5분 이상 연속 걷기 시 GPS 자동 시작 · 5분 정지 시 자동 저장
+          </p>
+          <div class="settings-btn-grid">
+            <button id="btnToggleAutoWalk" class="btn-blue btn-sm">자동 감지 켜기</button>
+            <button id="btnOpenLocationSettings" class="btn-soft btn-sm">위치 항상 허용 설정</button>
+          </div>
+          <div id="autoWalkStatusBox" class="hc-status-box"></div>
+        </div>
+
+        <div class="settings-section">
           <h4>🎯 달력 기준 걸음수 설정</h4>
           <div class="threshold-grid">
             <label>○ 완료 (이상)<input type="number" id="setCircle" value="10000" step="500" /></label>
@@ -644,6 +657,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="gpsFilter.js?v=1.0.1"></script>
-  <script src="app.js?v=2.0.38"></script>
+  <script src="app.js?v=2.0.39"></script>
 </body>
 </html>
