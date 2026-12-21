@@ -26,7 +26,7 @@ object AutoWalkManager {
     private const val KEY_PENDING_WALKS = "pending_auto_walks_json"
     private const val CONFIRM_WORK_NAME = "walklog_autowalk_confirm_5min"
     const val AUTO_START_DELAY_MINUTES = 5L
-    const val AUTO_STOP_IDLE_MS = 5L * 60L * 1000L // 5 minutes stationary
+    const val AUTO_STOP_IDLE_MS = 2L * 60L * 1000L // 2 minutes stationary (Galaxy Watch style)
 
     fun isEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

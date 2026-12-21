@@ -34,6 +34,7 @@ class AutoWalkConfirmWorker(
             try {
                 val intent = Intent(applicationContext, WalkTrackingService::class.java).apply {
                     action = WalkTrackingService.ACTION_START_AUTO
+                    putExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, startedMs)
                 }
                 ContextCompat.startForegroundService(applicationContext, intent)
                 return Result.success()

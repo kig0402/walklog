@@ -238,60 +238,112 @@
       return [NaN, NaN];
     };
 
+    const removedIds = new Set();
+    let changed = false;
+
+    // Phase 1: Deduplicate overlapping GPS/GPX sessions against each other
+    // (e.g., auto-gps vs manual gps when both saved the same walk)
+    const gpsSessionsAll = store.sessions.filter(
+      (s) => s && (s.source === 'gps' || s.source === 'gpx') && !String(s.id || '').startsWith('demo-')
+    );
+    const GPS_MARGIN_MS = 10 * 60 * 1000; // ±10 minutes
+    for (let i = 0; i < gpsSessionsAll.length; i++) {
+      const a = gpsSessionsAll[i];
+      if (removedIds.has(a.id)) continue;
+      const [aStart, aEnd] = getWindow(a);
+      if (!Number.isFinite(aStart)) continue;
+
+      for (let j = i + 1; j < gpsSessionsAll.length; j++) {
+        const b = gpsSessionsAll[j];
+        if (removedIds.has(b.id) || b.date !== a.date) continue;
+        const [bStart, bEnd] = getWindow(b);
+        if (!Number.isFinite(bStart)) continue;
+
+        const overlaps = aStart <= bEnd + GPS_MARGIN_MS && bStart <= aEnd + GPS_MARGIN_MS;
+        const closeStart = Math.abs(aStart - bStart) <= GPS_MARGIN_MS;
+        if (!overlaps && !closeStart) continue;
+
+        const aPts = Array.isArray(a.route) ? a.route.length : 0;
+        const bPts = Array.isArray(b.route) ? b.route.length : 0;
+        const keepA = aPts > bPts || (aPts === bPts && Number(a.durationMin || 0) >= Number(b.durationMin || 0));
+        const keeper = keepA ? a : b;
+        const dup = keepA ? b : a;
+
+        const keeperRoute = Array.isArray(keeper.route) ? keeper.route : [];
+        const dupRoute = Array.isArray(dup.route) ? dup.route : [];
+        if (dupRoute.length > keeperRoute.length) keeper.route = dupRoute;
+        keeper.steps = Math.max(Number(keeper.steps || 0), Number(dup.steps || 0));
+        if (!keeper.distanceKm || keeper.distanceKm <= 0) {
+          keeper.distanceKm = Number(dup.distanceKm || 0);
+        }
+        keeper.durationMin = Math.max(Number(keeper.durationMin || 0), Number(dup.durationMin || 0));
+
+        if (selectedRouteId === dup.id) selectedRouteId = keeper.id;
+        removedIds.add(dup.id);
+        if (typeof markSessionDeletedForCloud === 'function') {
+          markSessionDeletedForCloud(dup.id);
+        }
+        if (typeof setFbPendingSync === 'function') {
+          setFbPendingSync(true);
+        }
+        changed = true;
+        if (!keepA) break; // 'a' was removed; stop comparing 'a'
+      }
+    }
+
+    // Phase 2: Merge remaining GPS/GPX sessions into overlapping Health Connect sessions
     const hcSessions = store.sessions.filter(
       (s) => s && s.source === 'health_connect' && !String(s.id || '').startsWith('demo-')
     );
     const gpsSessions = store.sessions.filter(
-      (s) => s && (s.source === 'gps' || s.source === 'gpx') && !String(s.id || '').startsWith('demo-')
+      (s) => s && !removedIds.has(s.id) && (s.source === 'gps' || s.source === 'gpx') && !String(s.id || '').startsWith('demo-')
     );
-    if (hcSessions.length === 0 || gpsSessions.length === 0) return;
 
-    const removedIds = new Set();
-    let changed = false;
+    if (hcSessions.length > 0 && gpsSessions.length > 0) {
+      gpsSessions.forEach((gpsSess) => {
+        const [gStart, gEnd] = getWindow(gpsSess);
+        const match = hcSessions.find((hc) => {
+          if (hc.date !== gpsSess.date) return false;
+          const [hStart, hEnd] = getWindow(hc);
+          if (Number.isFinite(gStart) && Number.isFinite(hStart)) {
+            const overlaps = gStart <= hEnd + MARGIN_MS && hStart <= gEnd + MARGIN_MS;
+            const closeStart = Math.abs(gStart - hStart) <= MARGIN_MS;
+            return overlaps || closeStart;
+          }
+          return false;
+        });
 
-    gpsSessions.forEach((gpsSess) => {
-      const [gStart, gEnd] = getWindow(gpsSess);
-      const match = hcSessions.find((hc) => {
-        if (hc.date !== gpsSess.date) return false;
-        const [hStart, hEnd] = getWindow(hc);
-        if (Number.isFinite(gStart) && Number.isFinite(hStart)) {
-          const overlaps = gStart <= hEnd + MARGIN_MS && hStart <= gEnd + MARGIN_MS;
-          const closeStart = Math.abs(gStart - hStart) <= MARGIN_MS;
-          return overlaps || closeStart;
+        if (!match) return;
+
+        // Merge GPS route & details into the Health Connect session so future syncs match by ID cleanly
+        const hcRoute = Array.isArray(match.route) ? match.route : [];
+        const gpsRoute = Array.isArray(gpsSess.route) ? gpsSess.route : [];
+        if (gpsRoute.length > hcRoute.length) {
+          match.route = gpsRoute;
+          match.consentRequired = false;
         }
-        return false;
+        if ((!match.title || match.title === '삼성 건강 걷기' || match.title === '걷기 운동') && gpsSess.title) {
+          match.title = gpsSess.title;
+        }
+        match.steps = Math.max(Number(match.steps || 0), Number(gpsSess.steps || 0));
+        if (!match.distanceKm || match.distanceKm <= 0) {
+          match.distanceKm = Number(gpsSess.distanceKm || 0);
+        }
+        match.durationMin = Math.max(Number(match.durationMin || 0), Number(gpsSess.durationMin || 0));
+
+        if (selectedRouteId === gpsSess.id) {
+          selectedRouteId = match.id;
+        }
+        removedIds.add(gpsSess.id);
+        if (typeof markSessionDeletedForCloud === 'function') {
+          markSessionDeletedForCloud(gpsSess.id);
+        }
+        if (typeof setFbPendingSync === 'function') {
+          setFbPendingSync(true);
+        }
+        changed = true;
       });
-
-      if (!match) return;
-
-      // Merge GPS route & details into the Health Connect session so future syncs match by ID cleanly
-      const hcRoute = Array.isArray(match.route) ? match.route : [];
-      const gpsRoute = Array.isArray(gpsSess.route) ? gpsSess.route : [];
-      if (gpsRoute.length > hcRoute.length) {
-        match.route = gpsRoute;
-        match.consentRequired = false;
-      }
-      if ((!match.title || match.title === '삼성 건강 걷기' || match.title === '걷기 운동') && gpsSess.title) {
-        match.title = gpsSess.title;
-      }
-      match.steps = Math.max(Number(match.steps || 0), Number(gpsSess.steps || 0));
-      if (!match.distanceKm || match.distanceKm <= 0) {
-        match.distanceKm = Number(gpsSess.distanceKm || 0);
-      }
-      match.durationMin = Math.max(Number(match.durationMin || 0), Number(gpsSess.durationMin || 0));
-
-      if (selectedRouteId === gpsSess.id) {
-        selectedRouteId = match.id;
-      }
-      removedIds.add(gpsSess.id);
-      if (typeof markSessionDeletedForCloud === 'function') {
-        markSessionDeletedForCloud(gpsSess.id);
-      }
-      if (typeof setFbPendingSync === 'function') {
-        setFbPendingSync(true);
-      }
-      changed = true;
-    });
+    }
 
     if (changed) {
       store.sessions = store.sessions.filter((s) => s && !removedIds.has(s.id));
@@ -1004,6 +1056,31 @@
       const list = JSON.parse(raw || '[]');
       if (!Array.isArray(list) || list.length === 0) return;
 
+      // If native background service auto-finished while live UI was attached, close live UI cleanly
+      // so the user cannot manually stop and create a second duplicate session.
+      if (liveWalk.active) {
+        let stillRunning = false;
+        try {
+          if (window.WalkLogNative.getTrackingSnapshot) {
+            const snap = JSON.parse(window.WalkLogNative.getTrackingSnapshot() || '{}');
+            stillRunning = !!snap.active;
+          }
+        } catch {}
+        if (!stillRunning) {
+          clearInterval(liveWalk.timerId);
+          liveWalk.timerId = null;
+          if (liveWalk.geoWatchId != null) {
+            navigator.geolocation.clearWatch(liveWalk.geoWatchId);
+            liveWalk.geoWatchId = null;
+          }
+          liveWalk.active = false;
+          liveWalk.paused = false;
+          livePolyline = null;
+          document.getElementById('liveWalkOverlay')?.classList.add('hidden');
+          document.getElementById('liveFloatingPill')?.classList.add('hidden');
+        }
+      }
+
       const gps = window.WalkLogGpsFilter;
       let addedCount = 0;
       list.forEach((s) => {
@@ -1035,20 +1112,24 @@
         store.sessions.unshift(session);
 
         const curDay = store.days[session.date] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '', source: 'gps' };
-        const newSteps = Math.max(Number(curDay.steps || 0), Number(curDay.steps || 0) + session.steps);
-        store.days[session.date] = {
-          ...curDay,
-          steps: newSteps,
-          distanceKm: Number(((Number(curDay.distanceKm || 0)) + distKm).toFixed(2)),
-          durationMin: Number(curDay.durationMin || 0) + session.durationMin,
-          calories: estimateCalories(newSteps),
-          source: curDay.source || 'gps'
-        };
+        if (curDay.source !== 'health_connect') {
+          const newSteps = Number(curDay.steps || 0) + session.steps;
+          store.days[session.date] = {
+            ...curDay,
+            steps: newSteps,
+            distanceKm: Number(((Number(curDay.distanceKm || 0)) + distKm).toFixed(2)),
+            durationMin: Number(curDay.durationMin || 0) + session.durationMin,
+            calories: estimateCalories(newSteps),
+            source: curDay.source || 'gps'
+          };
+        }
         addedCount++;
       });
 
       if (addedCount > 0) {
         store.sessions.sort((a, b) => (b.startTime || b.date).localeCompare(a.startTime || a.date));
+        deduplicateOverlappingSessions();
+        if (typeof setFbPendingSync === 'function') setFbPendingSync(true);
         saveStore();
         renderAll();
         showToast(`자동 기록된 산책 ${addedCount}건을 불러왔습니다!`);
@@ -4556,6 +4637,7 @@
     normalizeSessionTimestamps();
     normalizeDayDurations();
     normalizeGpsSessionDistances();
+    deduplicateOverlappingSessions();
     initStaticBadgeIcons();
     bindEvents();
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {
