@@ -853,13 +853,16 @@
         const hcSteps = Number(d.steps || 0);
         const hcDist = Number(d.distanceKm || 0);
         const existingSteps = Number(existing.steps || 0);
-        const keepHigherLocal = existing.source === 'manual' || existing.source === 'gps';
-        const steps = keepHigherLocal ? Math.max(hcSteps, existingSteps) : hcSteps;
-        const distanceKm = (keepHigherLocal && existingSteps > hcSteps && existing.distanceKm)
+        // Only explicit manual edits override Samsung Health; GPS live-walk sums must not inflate HC daily totals
+        const keepManualLocal = existing.source === 'manual' && existingSteps > hcSteps;
+        const steps = keepManualLocal ? existingSteps : (hcSteps > 0 ? hcSteps : existingSteps);
+        const distanceKm = (keepManualLocal && existing.distanceKm)
           ? Number(existing.distanceKm)
           : (hcDist > 0 ? Number(hcDist.toFixed(2)) : (existing.distanceKm || estimateDistanceKm(steps)));
-        const rawDur = Math.max(Number(d.durationMin || 0), Number(existing.durationMin || 0));
-        const isManualKeep = existing.source === 'manual' && existingSteps > hcSteps;
+        const rawDur = keepManualLocal
+          ? Math.max(Number(d.durationMin || 0), Number(existing.durationMin || 0))
+          : Number(d.durationMin || 0);
+        const isManualKeep = keepManualLocal;
         const incomingHourly = Array.isArray(d.hourlySteps) && d.hourlySteps.length === 24 ? d.hourlySteps : null;
         const incomingHourlyDist = Array.isArray(d.hourlyDistKm) && d.hourlyDistKm.length === 24 ? d.hourlyDistKm : null;
         store.days[d.date] = {
@@ -868,7 +871,7 @@
           durationMin: computeReliableDayDuration(steps, rawDur, isManualKeep),
           calories: d.calories || existing.calories || estimateCalories(steps),
           memo: existing.memo || '',
-          source: (keepHigherLocal && existingSteps > hcSteps) ? existing.source : 'health_connect',
+          source: keepManualLocal ? 'manual' : (hcSteps > 0 ? 'health_connect' : (existing.source || 'health_connect')),
           ...(incomingHourly ? { hourlySteps: incomingHourly } : (existing.hourlySteps ? { hourlySteps: existing.hourlySteps } : {})),
           ...(incomingHourlyDist ? { hourlyDistKm: incomingHourlyDist } : (existing.hourlyDistKm ? { hourlyDistKm: existing.hourlyDistKm } : {}))
         };
@@ -3200,15 +3203,17 @@
     });
 
     const curDay = store.days[todayKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '' };
-    const newSteps = (curDay.steps || 0) + steps;
-    store.days[todayKey] = {
-      ...curDay,
-      steps: newSteps,
-      distanceKm: Number(((curDay.distanceKm || 0) + distKm).toFixed(2)),
-      durationMin: (curDay.durationMin || 0) + durMin,
-      calories: estimateCalories(newSteps),
-      source: curDay.source || 'gps'
-    };
+    if (curDay.source !== 'health_connect') {
+      const newSteps = (curDay.steps || 0) + steps;
+      store.days[todayKey] = {
+        ...curDay,
+        steps: newSteps,
+        distanceKm: Number(((curDay.distanceKm || 0) + distKm).toFixed(2)),
+        durationMin: (curDay.durationMin || 0) + durMin,
+        calories: estimateCalories(newSteps),
+        source: curDay.source || 'gps'
+      };
+    }
 
     liveWalk.active = false;
     livePolyline = null;
