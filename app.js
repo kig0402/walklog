@@ -926,7 +926,7 @@
       );
       deduplicateOverlappingSessions();
 
-      // Ensure each day's total steps/distance is never lower than its recorded walk sessions
+      // Only use session totals as a fallback when Health Connect daily total is absent (never inflate Samsung Health daily totals!)
       const sessTotalsByDate = {};
       store.sessions.forEach((s) => {
         if (!s || !s.date) return;
@@ -939,7 +939,7 @@
         const st = sessTotalsByDate[dateKey];
         const cur = store.days[dateKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '', source: 'gps' };
         let updated = false;
-        if (st.steps > Number(cur.steps || 0)) {
+        if (cur.source !== 'health_connect' && st.steps > Number(cur.steps || 0)) {
           cur.steps = st.steps;
           cur.distanceKm = Math.max(Number(cur.distanceKm || 0), Number(st.dist.toFixed(2)));
           cur.calories = Math.max(Number(cur.calories || 0), estimateCalories(cur.steps));
@@ -4374,6 +4374,19 @@
             const cld = mergedDays[k];
             if (!cld) {
               mergedDays[k] = loc;
+            } else if (fbPendingSync || loc.source === 'health_connect') {
+              // Fresh local Health Connect sync or pending local edit is authoritative (allows fixing previously inflated cloud counts)
+              mergedDays[k] = {
+                ...cld,
+                ...loc,
+                memo: fbPendingSync ? (loc.memo ?? cld.memo ?? '') : (cld.memo || loc.memo || ''),
+                ...(Array.isArray(loc.hourlySteps) && loc.hourlySteps.length === 24
+                  ? { hourlySteps: loc.hourlySteps }
+                  : (Array.isArray(cld.hourlySteps) && cld.hourlySteps.length === 24 ? { hourlySteps: cld.hourlySteps } : {})),
+                ...(Array.isArray(loc.hourlyDistKm) && loc.hourlyDistKm.length === 24
+                  ? { hourlyDistKm: loc.hourlyDistKm }
+                  : (Array.isArray(cld.hourlyDistKm) && cld.hourlyDistKm.length === 24 ? { hourlyDistKm: cld.hourlyDistKm } : {}))
+              };
             } else {
               mergedDays[k] = {
                 steps: Math.max(Number(cld.steps || 0), Number(loc.steps || 0)),
