@@ -1030,15 +1030,29 @@
       toggleBtn.textContent = st.enabled ? '자동 감지 끄기' : '자동 감지 켜기';
       toggleBtn.className = st.enabled ? 'btn-soft btn-sm' : 'btn-blue btn-sm';
 
-      const allReady = st.enabled && st.hasActivityPerm && st.hasFineLocation && st.hasBgLocation;
+      const hasBattery = st.hasBatteryExemption !== false;
+      const allReady = st.enabled && st.hasActivityPerm && st.hasFineLocation && st.hasBgLocation && hasBattery;
       box.className = `hc-status-box ${allReady ? 'is-ok' : (st.enabled ? 'is-warn' : 'is-web')}`;
 
       const badge = (ok, label) => `<span class="hc-perm-chip ${ok ? 'ok' : 'missing'}">${ok ? '✓' : '✕'} ${label}</span>`;
       const stateTitle = !st.enabled
         ? '자동 산책 감지 꺼짐'
         : allReady
-          ? `활성화됨 · 오늘 ${st.windowLabel}`
-          : '권한 확인 필요 (위치 「항상 허용」 권장)';
+          ? `완전 자동 활성화됨 · 오늘 ${st.windowLabel}`
+          : (!st.hasBgLocation
+            ? '위치 「항상 허용」 설정 필요'
+            : (!hasBattery
+              ? '「배터리 제한 해제」 허용 시 완전 자동 시작'
+              : '권한 확인 필요'));
+
+      const batBtn = document.getElementById('btnBatteryExemption');
+      if (batBtn) {
+        batBtn.style.display = (st.hasBatteryExemption === false) ? '' : 'none';
+      }
+
+      const lastEventHtml = st.lastEvent
+        ? `<div class="hc-status-note" style="margin-top:6px;font-size:11px;opacity:0.85;">최근 감지: ${escapeHtml(st.lastEvent)}</div>`
+        : '';
 
       box.innerHTML = `
         <div class="hc-status-head"><span class="hc-status-dot"></span><span>${stateTitle}</span></div>
@@ -1046,7 +1060,8 @@
           ${badge(st.hasActivityPerm, '신체 활동')}
           ${badge(st.hasFineLocation, '정확한 위치')}
           ${badge(st.hasBgLocation, '위치 항상 허용')}
-        </div>`;
+          ${st.hasBatteryExemption !== undefined ? badge(hasBattery, '배터리 제한 없음') : ''}
+        </div>${lastEventHtml}`;
     } catch {
       box.className = 'hc-status-box is-web';
       box.innerHTML = `<div class="hc-status-head"><span class="hc-status-dot"></span><span>상태 확인 불가</span></div>`;
@@ -3514,6 +3529,17 @@
           window.WalkLogNative.openAppLocationSettings();
         } else {
           showToast('안드로이드 앱에서 위치 설정을 열 수 있습니다.');
+        }
+      });
+    }
+
+    const btnBatteryExemption = document.getElementById('btnBatteryExemption');
+    if (btnBatteryExemption) {
+      btnBatteryExemption.addEventListener('click', () => {
+        if (isNative() && window.WalkLogNative.requestIgnoreBatteryOptimizations) {
+          window.WalkLogNative.requestIgnoreBatteryOptimizations();
+        } else {
+          showToast('안드로이드 최신 APK(v1.1.4+)에서 설정할 수 있습니다.');
         }
       });
     }

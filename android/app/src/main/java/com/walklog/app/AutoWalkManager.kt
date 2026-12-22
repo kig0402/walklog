@@ -24,6 +24,7 @@ object AutoWalkManager {
     private const val KEY_ENABLED = "auto_walk_enabled"
     private const val KEY_WALK_START_MS = "walk_detected_start_ms"
     private const val KEY_PENDING_WALKS = "pending_auto_walks_json"
+    private const val KEY_LAST_EVENT = "auto_walk_last_event"
     private const val CONFIRM_WORK_NAME = "walklog_autowalk_confirm_5min"
     const val AUTO_START_DELAY_MINUTES = 5L
     const val AUTO_STOP_IDLE_MS = 2L * 60L * 1000L // 2 minutes stationary (Galaxy Watch style)
@@ -66,6 +67,23 @@ object AutoWalkManager {
         } else {
             hasFineLocation(context)
         }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun setLastEvent(context: Context, message: String) {
+        val now = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST_EVENT, "$now $message")
+            .apply()
+    }
+
+    fun getLastEvent(context: Context): String {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_EVENT, "") ?: ""
     }
 
     private fun transitionPendingIntent(context: Context): PendingIntent {

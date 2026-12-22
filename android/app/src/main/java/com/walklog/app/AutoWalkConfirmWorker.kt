@@ -37,18 +37,29 @@ class AutoWalkConfirmWorker(
                     putExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, startedMs)
                 }
                 ContextCompat.startForegroundService(applicationContext, intent)
+                AutoWalkManager.setLastEvent(applicationContext, "5분 걷기 감지 → 백그라운드 자동 시작 성공")
                 return Result.success()
-            } catch (_: Exception) {
-                // Fallback to actionable notification if OS blocks background FGS start
-                showStartPromptNotification()
+            } catch (e: Exception) {
+                val needBattery = !AutoWalkManager.isIgnoringBatteryOptimizations(applicationContext)
+                val reason = if (needBattery) {
+                    "눌러서 기록 시작 · 완전 자동 시작은 설정에서 '배터리 제한 해제' 필요"
+                } else {
+                    "눌러서 5분 시점부터 GPS 산책 기록을 이어서 시작하세요."
+                }
+                AutoWalkManager.setLastEvent(
+                    applicationContext,
+                    if (needBattery) "5분 감지 → 배터리 최적화로 자동시작 차단됨" else "5분 감지 → OS 차단(${e.javaClass.simpleName})"
+                )
+                showStartPromptNotification(startedMs, reason)
             }
         } else {
-            showStartPromptNotification()
+            AutoWalkManager.setLastEvent(applicationContext, "5분 감지 → 위치 '항상 허용' 미설정으로 알림 표시")
+            showStartPromptNotification(startedMs, "눌러서 GPS 산책 기록을 시작하세요. (위치 '항상 허용' 필요)")
         }
         return Result.success()
     }
 
-    private fun showStartPromptNotification() {
+    private fun showStartPromptNotification(startedMs: Long, contentText: String) {
         val channelId = "walk_autostart_prompt"
         val mgr = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -63,6 +74,7 @@ class AutoWalkConfirmWorker(
         val startIntent = Intent(applicationContext, MainActivity::class.java).apply {
             action = MainActivity.ACTION_AUTO_START_WALK
             putExtra(MainActivity.EXTRA_AUTO_START_WALK, true)
+            putExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, startedMs)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pi = PendingIntent.getActivity(
@@ -75,7 +87,8 @@ class AutoWalkConfirmWorker(
         val notif = NotificationCompat.Builder(applicationContext, channelId)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle("5분째 산책 중이시네요!")
-            .setContentText("눌러서 GPS 산책 기록을 시작하세요. (항상 허용 시 완전 자동 시작)")
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()

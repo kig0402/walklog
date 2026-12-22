@@ -341,7 +341,7 @@ class MainActivity : AppCompatActivity() {
         if (intent?.getBooleanExtra(EXTRA_AUTO_START_WALK, false) == true ||
             intent?.action == ACTION_AUTO_START_WALK
         ) {
-            pendingAutoStartWalk = true
+            startAutoWalkFromForegroundIntent(intent)
         }
         webView.loadUrl(appUrl)
     }
@@ -352,11 +352,28 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_AUTO_START_WALK, false) ||
             intent.action == ACTION_AUTO_START_WALK
         ) {
-            if (pageFinishedLoaded) {
-                evalJs("window.onNativeAutoStartWalk && window.onNativeAutoStartWalk();")
-            } else {
+            startAutoWalkFromForegroundIntent(intent)
+        }
+    }
+
+    private fun startAutoWalkFromForegroundIntent(intent: Intent?) {
+        val detectedStartMs = intent?.getLongExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, 0L) ?: 0L
+        if (!WalkTrackingService.isRunning && AutoWalkManager.hasFineLocation(this)) {
+            try {
+                val svc = Intent(this, WalkTrackingService::class.java).apply {
+                    action = WalkTrackingService.ACTION_START_AUTO
+                    putExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, detectedStartMs)
+                }
+                ContextCompat.startForegroundService(this, svc)
+                AutoWalkManager.setLastEvent(this, "알림 탭 → 5분 시점부터 자동 산책 시작")
+            } catch (_: Exception) {
                 pendingAutoStartWalk = true
             }
+        }
+        if (pageFinishedLoaded) {
+            pushTrackingSnapshotToWeb()
+        } else {
+            pendingAutoStartWalk = false
         }
     }
 
@@ -912,6 +929,8 @@ class MainActivity : AppCompatActivity() {
                 put("hasActivityPerm", AutoWalkManager.hasActivityPermission(applicationContext))
                 put("hasFineLocation", AutoWalkManager.hasFineLocation(applicationContext))
                 put("hasBgLocation", AutoWalkManager.hasBackgroundLocation(applicationContext))
+                put("hasBatteryExemption", AutoWalkManager.isIgnoringBatteryOptimizations(applicationContext))
+                put("lastEvent", AutoWalkManager.getLastEvent(applicationContext))
                 put("inTimeWindow", KoreanHolidays.isWithinAutoWalkWindow())
                 put("windowLabel", KoreanHolidays.getTodayWindowLabel())
             }.toString()
@@ -954,6 +973,23 @@ class MainActivity : AppCompatActivity() {
                     }
                     startActivity(intent)
                 } catch (_: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun requestIgnoreBatteryOptimizations() {
+            runOnUiThread {
+                try {
+                    val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
