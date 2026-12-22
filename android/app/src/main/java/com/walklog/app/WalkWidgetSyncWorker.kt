@@ -6,6 +6,7 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -73,12 +74,22 @@ class WalkWidgetSyncWorker(
             val startLdt = today.atStartOfDay()
             val endLdt = today.plusDays(1).atStartOfDay()
 
-            val agg = client.aggregate(
-                AggregateRequest(
-                    metrics = setOf(StepsRecord.COUNT_TOTAL, DistanceRecord.DISTANCE_TOTAL),
-                    timeRangeFilter = TimeRangeFilter.between(startLdt, endLdt)
+            val agg = try {
+                client.aggregate(
+                    AggregateRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL, DistanceRecord.DISTANCE_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(startLdt, endLdt),
+                        dataOriginFilter = setOf(DataOrigin("com.sec.android.app.shealth"))
+                    )
                 )
-            )
+            } catch (_: Exception) {
+                client.aggregate(
+                    AggregateRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL, DistanceRecord.DISTANCE_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(startLdt, endLdt)
+                    )
+                )
+            }
             val steps = agg[StepsRecord.COUNT_TOTAL] ?: 0L
             val distMeters = agg[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0
             val distKm = if (distMeters > 0.0) distMeters / 1000.0 else (steps * 0.72) / 1000.0
@@ -109,12 +120,8 @@ class WalkWidgetSyncWorker(
                 durMin = (steps / 105L).toInt()
             }
 
-            val existing = WalkWidgetStore.loadToday(applicationContext)
-            val finalSteps = maxOf(steps, existing.steps)
-            val finalDist = if (finalSteps > steps && existing.distanceKm > distKm) existing.distanceKm else distKm
-            val finalDur = maxOf(durMin, existing.durationMin)
-
-            WalkWidgetStore.saveToday(applicationContext, today.toString(), finalSteps, finalDist, finalDur)
+            // Always mirror Samsung Health's exact daily steps to the widget
+            WalkWidgetStore.saveToday(applicationContext, today.toString(), steps, distKm, durMin)
             WalkWidgetProvider.updateAll(applicationContext)
             Result.success()
         } catch (_: Exception) {

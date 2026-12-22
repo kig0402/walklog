@@ -942,14 +942,8 @@
       });
       Object.keys(sessTotalsByDate).forEach((dateKey) => {
         const st = sessTotalsByDate[dateKey];
-        const cur = store.days[dateKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '', source: 'gps' };
-        let updated = false;
-        if (cur.source !== 'health_connect' && st.steps > Number(cur.steps || 0)) {
-          cur.steps = st.steps;
-          cur.distanceKm = Math.max(Number(cur.distanceKm || 0), Number(st.dist.toFixed(2)));
-          cur.calories = Math.max(Number(cur.calories || 0), estimateCalories(cur.steps));
-          updated = true;
-        }
+        const cur = store.days[dateKey];
+        if (!cur) return;
         const bestDur = computeReliableDayDuration(
           cur.steps,
           Math.max(Number(cur.durationMin || 0), st.dur),
@@ -957,9 +951,8 @@
         );
         if (bestDur !== Number(cur.durationMin || 0)) {
           cur.durationMin = bestDur;
-          updated = true;
+          store.days[dateKey] = cur;
         }
-        if (updated) store.days[dateKey] = cur;
       });
 
       store.lastSync = new Date().toISOString();
@@ -1122,18 +1115,7 @@
         };
         store.sessions.unshift(session);
 
-        const curDay = store.days[session.date] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '', source: 'gps' };
-        if (curDay.source !== 'health_connect') {
-          const newSteps = Number(curDay.steps || 0) + session.steps;
-          store.days[session.date] = {
-            ...curDay,
-            steps: newSteps,
-            distanceKm: Number(((Number(curDay.distanceKm || 0)) + distKm).toFixed(2)),
-            durationMin: Number(curDay.durationMin || 0) + session.durationMin,
-            calories: estimateCalories(newSteps),
-            source: curDay.source || 'gps'
-          };
-        }
+        // Daily steps come strictly from Samsung Health; auto-walk only saves the GPS route session.
         addedCount++;
       });
 
@@ -3210,19 +3192,7 @@
       route: rawRoute
     });
 
-    const curDay = store.days[todayKey] || { steps: 0, distanceKm: 0, durationMin: 0, calories: 0, memo: '' };
-    if (curDay.source !== 'health_connect') {
-      const newSteps = (curDay.steps || 0) + steps;
-      store.days[todayKey] = {
-        ...curDay,
-        steps: newSteps,
-        distanceKm: Number(((curDay.distanceKm || 0) + distKm).toFixed(2)),
-        durationMin: (curDay.durationMin || 0) + durMin,
-        calories: estimateCalories(newSteps),
-        source: curDay.source || 'gps'
-      };
-    }
-
+    // Daily steps come strictly from Samsung Health; live walk only records the GPS route session.
     liveWalk.active = false;
     livePolyline = null;
     selectedRouteId = sessionId;
