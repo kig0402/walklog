@@ -60,9 +60,12 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
         @Volatile var isRunning: Boolean = false
         @Volatile var isPaused: Boolean = false
+        @Volatile var isAutoPaused: Boolean = false
         @Volatile var isAutoStarted: Boolean = false
         @Volatile var startTimeMs: Long = 0L
         @Volatile var lastMovementMs: Long = 0L
+        @Volatile var autoPausedAtMs: Long = 0L
+        @Volatile var pausedTotalMs: Long = 0L
         @Volatile var distanceMeters: Double = 0.0
         @Volatile var steps: Int = 0
         @Volatile var lastAccuracy: Float = 0f
@@ -73,6 +76,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         var onPointCallback: ((Double, Double, Float) -> Unit)? = null
         var onStepCallback: ((Int) -> Unit)? = null
         var onAutoSavedCallback: (() -> Unit)? = null
+        var onPauseStateCallback: ((Boolean, Boolean) -> Unit)? = null
 
         fun getSnapshotJson(): String {
             synchronized(lock) {
@@ -87,6 +91,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 return JSONObject().apply {
                     put("active", isRunning)
                     put("paused", isPaused)
+                    put("autoPaused", isAutoPaused)
                     put("autoStarted", isAutoStarted)
                     put("startTime", startTimeMs)
                     put("distanceM", distanceMeters)
@@ -109,9 +114,21 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     private val idleCheckRunnable = object : Runnable {
         override fun run() {
             if (!isRunning) return
-            if (isAutoStarted && !isPaused) {
-                val idleMs = System.currentTimeMillis() - lastMovementMs
-                if (idleMs >= AutoWalkManager.AUTO_STOP_IDLE_MS) {
+            val now = System.currentTimeMillis()
+            if (!isPaused) {
+                // Stage 1 (both manual & auto walks): 2 min idle -> auto-pause
+                val idleMs = now - lastMovementMs
+                if (idleMs >= AutoWalkManager.AUTO_PAUSE_IDLE_MS) {
+                    isPaused = true
+                    isAutoPaused = true
+                    autoPausedAtMs = now
+                    updateNotification(force = true)
+                    onPauseStateCallback?.invoke(true, true)
+                }
+            } else if (isAutoPaused) {
+                // Stage 2: additional 2 min idle while auto-paused -> auto-stop & save
+                val pausedIdleMs = now - autoPausedAtMs
+                if (pausedIdleMs >= AutoWalkManager.AUTO_STOP_AFTER_PAUSE_MS) {
                     autoFinishAndSave()
                     return
                 }
@@ -138,11 +155,13 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             }
             ACTION_PAUSE -> {
                 isPaused = true
+                isAutoPaused = false
                 updateNotification(force = true)
                 return START_STICKY
             }
             ACTION_RESUME -> {
                 isPaused = false
+                isAutoPaused = false
                 lastMovementMs = System.currentTimeMillis()
                 updateNotification(force = true)
                 return START_STICKY
@@ -172,11 +191,14 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         val now = System.currentTimeMillis()
         isRunning = true
         isPaused = false
+        isAutoPaused = false
         isAutoStarted = auto
         // Galaxy Watch style: when auto-walk confirms after 5 min, backdate startTimeMs to when walking began
         val validBackdate = auto && detectedStartMs > 0L && (now - detectedStartMs) in 1_000L..(15L * 60L * 1000L)
         startTimeMs = if (validBackdate) detectedStartMs else now
         lastMovementMs = now
+        autoPausedAtMs = 0L
+        pausedTotalMs = 0L
         distanceMeters = 0.0
         steps = 0
         initialStepCount = null
@@ -185,10 +207,9 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         idleAnchorLat = Double.NaN
         idleAnchorLng = Double.NaN
 
+        // Apply 2-min auto-pause -> +2-min auto-stop for BOTH manual and auto-started walks
         idleHandler.removeCallbacks(idleCheckRunnable)
-        if (auto) {
-            idleHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
-        }
+        idleHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
 
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -227,16 +248,34 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     private fun stopTracking() {
         isRunning = false
         isPaused = false
+        isAutoPaused = false
         isAutoStarted = false
+        autoPausedAtMs = 0L
+        pausedTotalMs = 0L
         idleHandler.removeCallbacks(idleCheckRunnable)
         try { locationManager?.removeUpdates(this) } catch (_: Exception) {}
         try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
         try { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
     }
 
+    private fun resumeFromAutoPause(now: Long) {
+        if (!isAutoPaused) return
+        if (lastMovementMs > 0L && now > lastMovementMs) {
+            pausedTotalMs += (now - lastMovementMs)
+        }
+        isAutoPaused = false
+        isPaused = false
+        autoPausedAtMs = 0L
+        lastMovementMs = now
+        updateNotification(force = true)
+        onPauseStateCallback?.invoke(false, false)
+    }
+
     private fun autoFinishAndSave() {
         val endMs = lastMovementMs.coerceAtLeast(startTimeMs + 60_000L)
-        val durMin = (((endMs - startTimeMs) / 60_000L).toInt()).coerceAtLeast(1)
+        val activeMs = (endMs - startTimeMs - pausedTotalMs).coerceAtLeast(60_000L)
+        val durMin = ((activeMs / 60_000L).toInt()).coerceAtLeast(1)
+        val wasAutoStarted = isAutoStarted
 
         val trimmedPoints = mutableListOf<DoubleArray>()
         synchronized(lock) {
@@ -280,10 +319,18 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             val isoFmt = DateTimeFormatter.ISO_LOCAL_DATE_TIME
             val dateKey = sLdt.toLocalDate().toString()
             val hour = sLdt.hour
-            val title = when {
-                hour >= 18 || hour < 5 -> "저녁 자동 산책"
-                hour < 12 -> "아침 자동 산책"
-                else -> "오후 자동 산책"
+            val title = if (wasAutoStarted) {
+                when {
+                    hour >= 18 || hour < 5 -> "저녁 자동 산책"
+                    hour < 12 -> "아침 자동 산책"
+                    else -> "오후 자동 산책"
+                }
+            } else {
+                when {
+                    hour >= 18 || hour < 5 -> "저녁 산책"
+                    hour < 12 -> "아침 산책"
+                    else -> "오후 산책"
+                }
             }
 
             val sessionObj = JSONObject().apply {
@@ -330,7 +377,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         val notif = NotificationCompat.Builder(this, doneChannel)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle("$title 자동 저장 완료")
-            .setContentText(String.format("%.2f km · %d분 · %,d걸음 (2분 정지 감지·정지시간 제외)", distKm, durMin, finalSteps))
+            .setContentText(String.format("%.2f km · %d분 · %,d걸음 (정지 감지·휴식시간 제외)", distKm, durMin, finalSteps))
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
@@ -338,13 +385,36 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     }
 
     override fun onLocationChanged(location: Location) {
-        if (!isRunning || isPaused) return
+        if (!isRunning) return
+        // Respect manual pause; during auto-pause keep watching for sustained GPS movement to auto-resume
+        if (isPaused && !isAutoPaused) return
         if (!location.hasAccuracy() || location.accuracy <= 0f || location.accuracy >= MAX_ACCURACY_METERS) return
 
         lastAccuracy = location.accuracy
         val lat = location.latitude
         val lng = location.longitude
         val now = System.currentTimeMillis()
+
+        // Check sustained GPS displacement (>= 20m from stationary anchor with good accuracy)
+        var sustainedGpsMove = false
+        if (idleAnchorLat.isNaN() || idleAnchorLng.isNaN()) {
+            idleAnchorLat = lat
+            idleAnchorLng = lng
+        } else if (location.accuracy <= ACTIVE_GPS_MAX_ACCURACY_M) {
+            val disp = haversineMeters(idleAnchorLat, idleAnchorLng, lat, lng)
+            if (disp >= ACTIVE_GPS_MIN_DISPLACEMENT_M) {
+                sustainedGpsMove = true
+                idleAnchorLat = lat
+                idleAnchorLng = lng
+            }
+        }
+
+        if (isAutoPaused) {
+            if (!sustainedGpsMove) return
+            resumeFromAutoPause(now)
+        } else if (sustainedGpsMove) {
+            lastMovementMs = now
+        }
 
         var added = false
         synchronized(lock) {
@@ -365,32 +435,20 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         }
 
         if (added) {
-            // Only treat as real sustained movement if GPS moved >= 20m from the stationary anchor
-            // with good accuracy, so minor indoor GPS drift never resets the 2-min auto-stop timer.
-            if (idleAnchorLat.isNaN() || idleAnchorLng.isNaN()) {
-                idleAnchorLat = lat
-                idleAnchorLng = lng
-            } else if (location.accuracy <= ACTIVE_GPS_MAX_ACCURACY_M) {
-                val disp = haversineMeters(idleAnchorLat, idleAnchorLng, lat, lng)
-                if (disp >= ACTIVE_GPS_MIN_DISPLACEMENT_M) {
-                    lastMovementMs = now
-                    idleAnchorLat = lat
-                    idleAnchorLng = lng
-                }
-            }
             onPointCallback?.invoke(lat, lng, location.accuracy)
             updateNotification(force = false)
         }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (!isRunning || isPaused || event == null) return
+        if (!isRunning || event == null) return
+        // Respect manual pause; during auto-pause keep watching steps to auto-resume on sustained walking
+        if (isPaused && !isAutoPaused) return
         if (event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
             val total = event.values.firstOrNull() ?: return
             if (initialStepCount == null) initialStepCount = total
             val delta = (total - (initialStepCount ?: total)).toInt().coerceAtLeast(0)
             if (delta > steps) {
-                steps = delta
                 val now = System.currentTimeMillis()
                 recentStepSamples.addLast(Pair(now, delta))
                 while (recentStepSamples.isNotEmpty() && now - recentStepSamples.first().first > ACTIVE_STEP_WINDOW_MS) {
@@ -401,11 +459,14 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 } else {
                     0
                 }
-                // Only advance lastMovementMs on sustained walking (>= 12 steps in 30s),
-                // so a few indoor steps after arriving home won't keep resetting auto-stop.
-                if (windowSteps >= ACTIVE_STEP_MIN_COUNT) {
+                val sustainedWalk = windowSteps >= ACTIVE_STEP_MIN_COUNT
+                if (isAutoPaused) {
+                    if (!sustainedWalk) return
+                    resumeFromAutoPause(now)
+                } else if (sustainedWalk) {
                     lastMovementMs = now
                 }
+                steps = delta
                 onStepCallback?.invoke(steps)
                 updateNotification(force = false)
             }
@@ -452,7 +513,11 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
         val km = String.format("%.2f km", distanceMeters / 1000.0)
         val titleText = if (isAutoStarted) "산책로그 · 자동 산책 기록 중" else "산책로그 · 실시간 산책 기록 중"
-        val statusText = if (isPaused) "일시정지됨 · $km · ${steps}걸음" else "$km · ${steps}걸음 · 화면 꺼도 기록 중"
+        val statusText = when {
+            isAutoPaused -> "자동 일시정지 (다시 걸으면 재개 · 2분 뒤 자동 종료)"
+            isPaused -> "일시정지됨 · $km · ${steps}걸음"
+            else -> "$km · ${steps}걸음 · 화면 꺼도 기록 중"
+        }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)

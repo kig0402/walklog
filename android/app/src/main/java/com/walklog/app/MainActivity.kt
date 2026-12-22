@@ -407,6 +407,7 @@ class MainActivity : AppCompatActivity() {
         WalkTrackingService.onPointCallback = null
         WalkTrackingService.onStepCallback = null
         WalkTrackingService.onAutoSavedCallback = null
+        WalkTrackingService.onPauseStateCallback = null
         super.onDestroy()
     }
 
@@ -419,6 +420,9 @@ class MainActivity : AppCompatActivity() {
         }
         WalkTrackingService.onAutoSavedCallback = {
             evalJs("window.onNativePendingAutoWalks && window.onNativePendingAutoWalks();")
+        }
+        WalkTrackingService.onPauseStateCallback = { paused, autoPaused ->
+            evalJs("window.onNativePauseStateChanged && window.onNativePauseStateChanged($paused, $autoPaused);")
         }
     }
 

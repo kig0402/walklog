@@ -1157,6 +1157,19 @@
     importPendingAutoWalks();
   };
 
+  window.onNativePauseStateChanged = function (paused, autoPaused) {
+    if (!liveWalk.active) return;
+    liveWalk.paused = !!paused;
+    const btnPause = document.getElementById('btnPauseLive');
+    if (btnPause) btnPause.textContent = liveWalk.paused ? '계속하기' : '일시정지';
+    updateLiveUI();
+    if (autoPaused && paused) {
+      showToast('2분간 움직임이 없어 자동 일시정지되었습니다. (추가 2분 정지 시 자동 종료)');
+    } else if (!paused) {
+      showToast('움직임이 감지되어 산책을 자동으로 재개합니다.');
+    }
+  };
+
   window.onAutoWalkStatusChanged = function () {
     renderAutoWalkSettingsStatus();
   };
