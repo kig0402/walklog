@@ -184,7 +184,13 @@
     const inflatedDeltaByDate = {};
 
     store.sessions.forEach((s) => {
-      if (!s || s.source !== 'gps' || !Array.isArray(s.route) || s.route.length < 2) return;
+      if (!s || !Array.isArray(s.route) || s.route.length === 0) return;
+      const validRoute = gps.normalizeCoords ? gps.normalizeCoords(s.route) : s.route;
+      if (validRoute.length !== s.route.length) {
+        s.route = validRoute.length >= 2 ? validRoute : [];
+        changed = true;
+      }
+      if (s.source !== 'gps' || s.route.length < 2) return;
       const smoothed = gps.processRouteForDisplay(s.route);
       if (smoothed.length < 2) return;
       const smoothedDistKm = Number((gps.calculateRouteDistanceMeters(smoothed) / 1000).toFixed(2));
@@ -1106,12 +1112,12 @@
         if (!s || !s.id) return;
         if (store.sessions.some((x) => x.id === s.id)) return;
 
-        let route = Array.isArray(s.route) ? s.route : [];
+        let route = Array.isArray(s.route)
+          ? s.route.filter((p) => Array.isArray(p) && p.length >= 2 && p[0] != null && p[1] != null && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])) && !(Math.abs(Number(p[0])) < 0.0001 && Math.abs(Number(p[1])) < 0.0001)).map((p) => [Number(p[0]), Number(p[1])])
+          : [];
         let distKm = Number(s.distanceKm || 0);
         if (gps && route.length > 1) {
-          const pts = route.map((p) => ({ lat: p[0], lng: p[1] }));
-          const smoothed = gps.processRouteForDisplay(pts);
-          route = smoothed.map((p) => [p.lat, p.lng]);
+          const smoothed = gps.processRouteForDisplay(route);
           const m = gps.calculateRouteDistanceMeters(smoothed);
           if (m > 0) distKm = Number((m / 1000).toFixed(2));
         }

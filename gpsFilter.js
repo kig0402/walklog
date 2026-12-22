@@ -55,15 +55,21 @@
    */
   function toLatLngPair(pt) {
     if (Array.isArray(pt) && pt.length >= 2) {
+      if (pt[0] == null || pt[1] == null || pt[0] === '' || pt[1] === '') return null;
       const lat = Number(pt[0]);
       const lng = Number(pt[1]);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) return [lat, lng];
+      if (Number.isFinite(lat) && Number.isFinite(lng) && !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001)) {
+        return [lat, lng];
+      }
       return null;
     }
     if (pt && typeof pt === 'object') {
+      if (pt.lat == null || pt.lng == null || pt.lat === '' || pt.lng === '') return null;
       const lat = Number(pt.lat);
       const lng = Number(pt.lng);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) return [lat, lng];
+      if (Number.isFinite(lat) && Number.isFinite(lng) && !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001)) {
+        return [lat, lng];
+      }
     }
     return null;
   }
@@ -359,6 +365,7 @@
 
   global.WalkLogGpsFilter = Object.freeze({
     CONFIG: GPS_FILTER_CONFIG,
+    normalizeCoords,
     haversineMeters,
     isValidLivePoint,
     filterLiveTrack,
