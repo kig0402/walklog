@@ -49,6 +49,7 @@ import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -478,6 +479,42 @@ class MainActivity : AppCompatActivity() {
                 val dayMap = linkedMapOf<String, MutableMap<String, Any>>()
 
                 // 1. Daily aggregated Steps, Distance, Calories
+                // Prefer Samsung Health exclusively to prevent cross-app double counting in Health Connect
+                val shealthFilter = setOf(DataOrigin("com.sec.android.app.shealth"))
+                val shealthResp = try {
+                    client.aggregateGroupByPeriod(
+                        AggregateGroupByPeriodRequest(
+                            metrics = setOf(
+                                StepsRecord.COUNT_TOTAL,
+                                DistanceRecord.DISTANCE_TOTAL,
+                                TotalCaloriesBurnedRecord.ENERGY_TOTAL
+                            ),
+                            timeRangeFilter = TimeRangeFilter.between(startLdt, endLdt),
+                            timeRangeSlicer = Period.ofDays(1),
+                            dataOriginFilter = shealthFilter
+                        )
+                    )
+                } catch (_: Exception) {
+                    emptyList()
+                }
+
+                for (bucket in shealthResp) {
+                    val dateKey = bucket.startTime.toLocalDate().toString()
+                    val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
+                    val distMeters = bucket.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0
+                    val kcal = bucket.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0
+                    if (steps > 0L || distMeters > 0.0) {
+                        dayMap[dateKey] = mutableMapOf(
+                            "date" to dateKey,
+                            "steps" to steps,
+                            "distanceKm" to (distMeters / 1000.0),
+                            "calories" to kcal.toInt(),
+                            "durationMin" to 0
+                        )
+                    }
+                }
+
+                // Fallback to unfiltered Health Connect aggregation ONLY for dates with no Samsung Health entry
                 val aggResponse = client.aggregateGroupByPeriod(
                     AggregateGroupByPeriodRequest(
                         metrics = setOf(
@@ -492,6 +529,7 @@ class MainActivity : AppCompatActivity() {
 
                 for (bucket in aggResponse) {
                     val dateKey = bucket.startTime.toLocalDate().toString()
+                    if (dayMap.containsKey(dateKey)) continue
                     val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
                     val distMeters = bucket.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0
                     val kcal = bucket.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0

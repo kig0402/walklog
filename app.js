@@ -833,6 +833,8 @@
     }
   };
 
+  const hcAuthoritativeDates = new Set();
+
   window.onHealthDataSynced = function (payload) {
     const btn = document.getElementById('btnSync');
     btn.classList.remove('spinning');
@@ -875,6 +877,9 @@
           ...(incomingHourly ? { hourlySteps: incomingHourly } : (existing.hourlySteps ? { hourlySteps: existing.hourlySteps } : {})),
           ...(incomingHourlyDist ? { hourlyDistKm: incomingHourlyDist } : (existing.hourlyDistKm ? { hourlyDistKm: existing.hourlyDistKm } : {}))
         };
+        if (hcSteps > 0 && !keepManualLocal) {
+          hcAuthoritativeDates.add(d.date);
+        }
       });
 
       // Merge sessions by ID so historical records (>90 days) and previously approved GPS routes are NEVER deleted!
@@ -959,6 +964,9 @@
 
       store.lastSync = new Date().toISOString();
       saveStore();
+      if (fbUser && fbDb && typeof pushDiffToFirebase === 'function') {
+        setTimeout(() => pushDiffToFirebase(true), 50);
+      }
       updateSyncSubtitle();
       renderAll();
       showToast(`동기화 완료 (${(data.days || []).length}일 기록 반영)`);
@@ -4366,16 +4374,18 @@
 
       fbApplyingRemote = true;
       try {
-        // Apply server days; merge local only on first login or offline pending edits
+        // Apply server days; merge local on first login, offline pending edits, OR fresh Health Connect syncs
         const mergedDays = { ...srvDays };
-        if (shouldMergeLocal) {
+        let hcOverrodeCloud = false;
+        if (shouldMergeLocal || hcAuthoritativeDates.size > 0) {
           Object.keys(store.days || {}).forEach((k) => {
             const loc = store.days[k];
             const cld = mergedDays[k];
             if (!cld) {
-              mergedDays[k] = loc;
-            } else if (fbPendingSync || loc.source === 'health_connect') {
-              // Fresh local Health Connect sync or pending local edit is authoritative (allows fixing previously inflated cloud counts)
+              if (shouldMergeLocal || hcAuthoritativeDates.has(k)) mergedDays[k] = loc;
+            } else if (hcAuthoritativeDates.has(k) || (shouldMergeLocal && (fbPendingSync || loc.source === 'health_connect'))) {
+              // Fresh local Health Connect sync or pending local edit is authoritative (fixes previously inflated cloud counts)
+              if (Number(cld.steps || 0) !== Number(loc.steps || 0)) hcOverrodeCloud = true;
               mergedDays[k] = {
                 ...cld,
                 ...loc,
@@ -4387,7 +4397,7 @@
                   ? { hourlyDistKm: loc.hourlyDistKm }
                   : (Array.isArray(cld.hourlyDistKm) && cld.hourlyDistKm.length === 24 ? { hourlyDistKm: cld.hourlyDistKm } : {}))
               };
-            } else {
+            } else if (shouldMergeLocal) {
               mergedDays[k] = {
                 steps: Math.max(Number(cld.steps || 0), Number(loc.steps || 0)),
                 distanceKm: Math.max(Number(cld.distanceKm || 0), Number(loc.distanceKm || 0)),
@@ -4405,6 +4415,7 @@
           });
         }
         store.days = mergedDays;
+        if (hcOverrodeCloud) localRoutePreserved = true;
 
         // Apply server sessions; always protect existing local GPS routes from being overwritten by empty server routes
         const localById = new Map(
