@@ -716,7 +716,7 @@
           { key: 'steps', label: '걸음수' },
           { key: 'distance', label: '거리' },
           { key: 'exercise', label: '운동' },
-          { key: 'calories', label: '칼로리' },
+          { key: 'calories', label: '활동 칼로리' },
           { key: 'routes', label: '운동 경로' }
         ];
         const denied = items.filter((it) => !perms[it.key]);
@@ -871,7 +871,7 @@
           steps,
           distanceKm,
           durationMin: computeReliableDayDuration(steps, rawDur, isManualKeep),
-          calories: d.calories || existing.calories || estimateCalories(steps),
+          calories: (Number(d.calories) > 0) ? Math.round(Number(d.calories)) : estimateCalories(steps),
           memo: existing.memo || '',
           source: keepManualLocal ? 'manual' : (hcSteps > 0 ? 'health_connect' : (existing.source || 'health_connect')),
           ...(incomingHourly ? { hourlySteps: incomingHourly } : (existing.hourlySteps ? { hourlySteps: existing.hourlySteps } : {})),

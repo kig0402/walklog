@@ -44,11 +44,11 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.contracts.ExerciseRouteRequestContract
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
         HealthPermission.getReadPermission(StepsRecord::class),
         HealthPermission.getReadPermission(DistanceRecord::class),
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
-        HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
+        HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
         "android.permission.health.READ_EXERCISE_ROUTES",
         "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
     )
@@ -495,17 +495,24 @@ class MainActivity : AppCompatActivity() {
 
                 val dayMap = linkedMapOf<String, MutableMap<String, Any>>()
 
-                // 1. Daily aggregated Steps, Distance, Calories
+                // 1. Daily aggregated Steps, Distance, Active Calories
+                // Only request ActiveCaloriesBurnedRecord metric if permission is granted to avoid SecurityException
+                val hasActiveCalPerm = hcGrantedSet.contains(
+                    HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
+                )
+                val dailyMetrics = buildSet {
+                    add(StepsRecord.COUNT_TOTAL)
+                    add(DistanceRecord.DISTANCE_TOTAL)
+                    if (hasActiveCalPerm) {
+                        add(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
+                    }
+                }
                 // Prefer Samsung Health exclusively to prevent cross-app double counting in Health Connect
                 val shealthFilter = setOf(DataOrigin("com.sec.android.app.shealth"))
                 val shealthResp = try {
                     client.aggregateGroupByPeriod(
                         AggregateGroupByPeriodRequest(
-                            metrics = setOf(
-                                StepsRecord.COUNT_TOTAL,
-                                DistanceRecord.DISTANCE_TOTAL,
-                                TotalCaloriesBurnedRecord.ENERGY_TOTAL
-                            ),
+                            metrics = dailyMetrics,
                             timeRangeFilter = TimeRangeFilter.between(startLdt, endLdt),
                             timeRangeSlicer = Period.ofDays(1),
                             dataOriginFilter = shealthFilter
@@ -519,7 +526,11 @@ class MainActivity : AppCompatActivity() {
                     val dateKey = bucket.startTime.toLocalDate().toString()
                     val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
                     val distMeters = bucket.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0
-                    val kcal = bucket.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0
+                    val kcal = if (hasActiveCalPerm) {
+                        bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
+                    } else {
+                        0.0
+                    }
                     if (steps > 0L || distMeters > 0.0) {
                         dayMap[dateKey] = mutableMapOf(
                             "date" to dateKey,
@@ -534,11 +545,7 @@ class MainActivity : AppCompatActivity() {
                 // Fallback to unfiltered Health Connect aggregation ONLY for dates with no Samsung Health entry
                 val aggResponse = client.aggregateGroupByPeriod(
                     AggregateGroupByPeriodRequest(
-                        metrics = setOf(
-                            StepsRecord.COUNT_TOTAL,
-                            DistanceRecord.DISTANCE_TOTAL,
-                            TotalCaloriesBurnedRecord.ENERGY_TOTAL
-                        ),
+                        metrics = dailyMetrics,
                         timeRangeFilter = TimeRangeFilter.between(startLdt, endLdt),
                         timeRangeSlicer = Period.ofDays(1)
                     )
@@ -549,7 +556,11 @@ class MainActivity : AppCompatActivity() {
                     if (dayMap.containsKey(dateKey)) continue
                     val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
                     val distMeters = bucket.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0
-                    val kcal = bucket.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0
+                    val kcal = if (hasActiveCalPerm) {
+                        bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
+                    } else {
+                        0.0
+                    }
                     if (steps > 0L || distMeters > 0.0) {
                         dayMap[dateKey] = mutableMapOf(
                             "date" to dateKey,
@@ -826,7 +837,7 @@ class MainActivity : AppCompatActivity() {
                 put("steps", granted.contains(HealthPermission.getReadPermission(StepsRecord::class)))
                 put("distance", granted.contains(HealthPermission.getReadPermission(DistanceRecord::class)))
                 put("exercise", granted.contains(HealthPermission.getReadPermission(ExerciseSessionRecord::class)))
-                put("calories", granted.contains(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)))
+                put("calories", granted.contains(HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)))
                 put("routes", granted.contains("android.permission.health.READ_EXERCISE_ROUTES"))
             }
             return JSONObject().apply {
