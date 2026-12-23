@@ -500,8 +500,17 @@ class MainActivity : AppCompatActivity() {
                 val dayMap = linkedMapOf<String, MutableMap<String, Any>>()
 
                 // 1. Daily aggregated Steps, Distance, Active Calories
+                // Refresh granted permissions right before syncing so hcGrantedSet is never stale
+                val grantedNow = try {
+                    client.permissionController.getGrantedPermissions().also {
+                        hcGrantedSet = it
+                        hcHasPermissions = it.contains(HealthPermission.getReadPermission(StepsRecord::class))
+                    }
+                } catch (_: Exception) {
+                    hcGrantedSet
+                }
                 // Only request ActiveCaloriesBurnedRecord metric if permission is granted to avoid SecurityException
-                val hasActiveCalPerm = hcGrantedSet.contains(
+                val hasActiveCalPerm = grantedNow.contains(
                     HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
                 )
                 val dailyMetrics = buildSet {
@@ -546,7 +555,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Fallback to unfiltered Health Connect aggregation ONLY for dates with no Samsung Health entry
+                // Fallback to unfiltered Health Connect aggregation:
+                // - Add dates with no Samsung Health entry
+                // - For existing Samsung Health dates, NEVER overwrite steps, only backfill missing distance/calories
                 val aggResponse = client.aggregateGroupByPeriod(
                     AggregateGroupByPeriodRequest(
                         metrics = dailyMetrics,
@@ -557,13 +568,24 @@ class MainActivity : AppCompatActivity() {
 
                 for (bucket in aggResponse) {
                     val dateKey = bucket.startTime.toLocalDate().toString()
-                    if (dayMap.containsKey(dateKey)) continue
                     val steps = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
                     val distMeters = bucket.result[DistanceRecord.DISTANCE_TOTAL]?.inMeters ?: 0.0
                     val kcal = if (hasActiveCalPerm) {
                         bucket.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
                     } else {
                         0.0
+                    }
+                    val existing = dayMap[dateKey]
+                    if (existing != null) {
+                        val curDist = (existing["distanceKm"] as? Double) ?: 0.0
+                        val curKcal = (existing["calories"] as? Int) ?: 0
+                        if (curDist <= 0.0 && distMeters > 0.0) {
+                            existing["distanceKm"] = distMeters / 1000.0
+                        }
+                        if (curKcal <= 0 && kcal.toInt() > 0) {
+                            existing["calories"] = kcal.toInt()
+                        }
+                        continue
                     }
                     if (steps > 0L || distMeters > 0.0) {
                         dayMap[dateKey] = mutableMapOf(

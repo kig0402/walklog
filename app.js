@@ -950,6 +950,7 @@
         const st = sessTotalsByDate[dateKey];
         const cur = store.days[dateKey];
         if (!cur) return;
+        let changed = false;
         const bestDur = computeReliableDayDuration(
           cur.steps,
           Math.max(Number(cur.durationMin || 0), st.dur),
@@ -957,6 +958,14 @@
         );
         if (bestDur !== Number(cur.durationMin || 0)) {
           cur.durationMin = bestDur;
+          changed = true;
+        }
+        const sessDist = Number(st.dist.toFixed(2));
+        if (sessDist > Number(cur.distanceKm || 0)) {
+          cur.distanceKm = sessDist;
+          changed = true;
+        }
+        if (changed) {
           store.days[dateKey] = cur;
         }
       });
