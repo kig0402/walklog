@@ -776,19 +776,26 @@ body[data-view="calendar"] .hc-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   padding: 0 2px;
 }
 .period-nav-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+  flex: 1;
+}
+.period-nav .cal-nav-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+  flex: none;
 }
 .period-title {
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 750;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -796,15 +803,16 @@ body[data-view="calendar"] .hc-banner {
 .btn-stat-map {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 11px;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
   border-radius: 10px;
   border: 1px solid rgba(24, 169, 87, 0.28);
   background: var(--circle-bg);
   color: var(--circle);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 750;
+  white-space: nowrap;
   cursor: pointer;
   flex: none;
   -webkit-tap-highlight-color: transparent;

@@ -1520,7 +1520,11 @@
       const targetDt = new Date(todayClean.getFullYear(), todayClean.getMonth(), todayClean.getDate() + statOffset);
       const key = toDateKey(targetDt);
       statCurrentAnchorDate = targetDt;
-      title = statOffset === 0 ? `오늘 · ${formatKoreanDate(key)}` : formatKoreanDate(key);
+      const dowKor = ['일', '월', '화', '수', '목', '금', '토'][targetDt.getDay()];
+      const compactDate = targetDt.getFullYear() === todayClean.getFullYear()
+        ? `${targetDt.getMonth() + 1}월 ${targetDt.getDate()}일(${dowKor})`
+        : `${targetDt.getFullYear()}.${targetDt.getMonth() + 1}.${targetDt.getDate()}(${dowKor})`;
+      title = statOffset === 0 ? `오늘 · ${compactDate}` : compactDate;
 
       const rec = store.days[key];
       const daySteps = Number(rec?.steps || 0);
@@ -1571,7 +1575,7 @@
       statCurrentAnchorDate = weekStart;
 
       const dayNames = ['월', '화', '수', '목', '금', '토', '일'];
-      title = `${formatShortDate(toDateKey(weekStart))}(월) ~ ${formatShortDate(toDateKey(weekEnd))}(일)`;
+      title = `${formatShortDate(toDateKey(weekStart))}(월)~${formatShortDate(toDateKey(weekEnd))}(일)`;
 
       let totalSteps = 0, totalDist = 0, totalGoalDays = 0, activeDays = 0;
       for (let i = 0; i < 7; i++) {
