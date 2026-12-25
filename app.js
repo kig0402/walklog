@@ -1052,13 +1052,17 @@
       const badge = (ok, label) => `<span class="hc-perm-chip ${ok ? 'ok' : 'missing'}">${ok ? '✓' : '✕'} ${label}</span>`;
       const stateTitle = !st.enabled
         ? '자동 산책 감지 꺼짐'
-        : allReady
-          ? `완전 자동 활성화됨 · 오늘 ${st.windowLabel}`
-          : (!st.hasBgLocation
-            ? '위치 「항상 허용」 설정 필요'
-            : (!hasBattery
-              ? '「배터리 제한 해제」 허용 시 완전 자동 시작'
-              : '권한 확인 필요'));
+        : st.prebuffering
+          ? '산책 감지 확인 중 (0~10분 경로 미리 기록 중 · 10분 지속 시 자동 기록)'
+          : (st.recording
+            ? '산책 기록 중'
+            : (allReady
+              ? `완전 자동 활성화됨 · 오늘 ${st.windowLabel}`
+              : (!st.hasBgLocation
+                ? '위치 「항상 허용」 설정 필요'
+                : (!hasBattery
+                  ? '「배터리 제한 해제」 허용 시 완전 자동 시작'
+                  : '권한 확인 필요'))));
 
       const batBtn = document.getElementById('btnBatteryExemption');
       if (batBtn) {
@@ -1203,6 +1207,8 @@
         }
         document.getElementById('liveFloatingPill').classList.remove('hidden');
       }
+      // Pre-buffer (0~10 min before auto-walk confirmation) or a stopped service is not a live walk yet.
+      if (!liveWalk.active) return;
       const gps = window.WalkLogGpsFilter;
       if (Array.isArray(snap.points) && snap.points.length > 0) {
         const cleaned = gps ? gps.filterLiveTrack(snap.points) : snap.points;

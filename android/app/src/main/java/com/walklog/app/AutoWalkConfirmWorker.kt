@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import kotlin.math.abs
 
 class AutoWalkConfirmWorker(
     appContext: Context,
@@ -18,16 +19,47 @@ class AutoWalkConfirmWorker(
 
     override suspend fun doWork(): Result {
         if (!AutoWalkManager.isEnabled(applicationContext)) return Result.success()
-        if (WalkTrackingService.isRunning) return Result.success()
 
         val startedMs = AutoWalkManager.getWalkDetectedStartMs(applicationContext)
-        if (startedMs <= 0L) return Result.success()
+        val prebufferRunning = WalkTrackingService.isPrebuffering &&
+            WalkTrackingService.startTimeMs > 0L &&
+            abs(WalkTrackingService.startTimeMs - startedMs) < 5_000L
+        val activelyRecording = WalkTrackingService.isRunning && !WalkTrackingService.isPrebuffering
 
-        // Clear pending timer now that 5 minutes have elapsed
-        AutoWalkManager.cancelPendingConfirmation(applicationContext)
+        if (prebufferRunning) {
+            // The service has been buffering GPS & steps since minute 0. Promote it in place so the
+            // 0~10 min route/steps are kept. The service checks the pending timer and the auto-walk
+            // time window itself and clears the pending state on promotion; if this intent cannot be
+            // delivered, the service-side 10-min promotion timer still handles it.
+            return try {
+                val intent = Intent(applicationContext, WalkTrackingService::class.java).apply {
+                    action = WalkTrackingService.ACTION_PROMOTE_AUTO
+                }
+                ContextCompat.startForegroundService(applicationContext, intent)
+                Result.success()
+            } catch (e: Exception) {
+                AutoWalkManager.setLastEvent(
+                    applicationContext,
+                    "10분 감지 → 사전 기록 승격 실패(${e.javaClass.simpleName})"
+                )
+                Result.success()
+            }
+        }
+
+        // Already actively recording (manual walk or promoted auto walk), or nothing pending.
+        if (activelyRecording || startedMs <= 0L) {
+            AutoWalkManager.clearPendingStart(applicationContext)
+            return Result.success()
+        }
+
+        // Clear pending timer now that 10 minutes have elapsed
+        AutoWalkManager.clearPendingStart(applicationContext)
 
         if (!KoreanHolidays.isWithinAutoWalkWindow()) return Result.success()
 
+        // Fallback when the minute-0 pre-buffer could not run (battery optimization, OS background
+        // start block, or 'allow all the time' location missing): start tracking now, backdated to
+        // minute 0 by the service.
         if (AutoWalkManager.hasFineLocation(applicationContext) &&
             AutoWalkManager.hasBackgroundLocation(applicationContext)
         ) {
@@ -37,23 +69,23 @@ class AutoWalkConfirmWorker(
                     putExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, startedMs)
                 }
                 ContextCompat.startForegroundService(applicationContext, intent)
-                AutoWalkManager.setLastEvent(applicationContext, "5분 걷기 감지 → 백그라운드 자동 시작 성공")
+                AutoWalkManager.setLastEvent(applicationContext, "10분 걷기 감지 → 백그라운드 자동 시작 성공")
                 return Result.success()
             } catch (e: Exception) {
                 val needBattery = !AutoWalkManager.isIgnoringBatteryOptimizations(applicationContext)
                 val reason = if (needBattery) {
-                    "눌러서 기록 시작 · 완전 자동 시작은 설정에서 '배터리 제한 해제' 필요"
+                    "눌러서 기록 시작 · 설정에서 '배터리 제한 해제'를 허용하면 0~10분 경로도 자동으로 기록됩니다."
                 } else {
-                    "눌러서 5분 시점부터 GPS 산책 기록을 이어서 시작하세요."
+                    "눌러서 10분 시점부터 GPS 산책 기록을 이어서 시작하세요."
                 }
                 AutoWalkManager.setLastEvent(
                     applicationContext,
-                    if (needBattery) "5분 감지 → 배터리 최적화로 자동시작 차단됨" else "5분 감지 → OS 차단(${e.javaClass.simpleName})"
+                    if (needBattery) "10분 감지 → 배터리 최적화로 자동시작 차단됨" else "10분 감지 → OS 차단(${e.javaClass.simpleName})"
                 )
                 showStartPromptNotification(startedMs, reason)
             }
         } else {
-            AutoWalkManager.setLastEvent(applicationContext, "5분 감지 → 위치 '항상 허용' 미설정으로 알림 표시")
+            AutoWalkManager.setLastEvent(applicationContext, "10분 감지 → 위치 '항상 허용' 미설정으로 알림 표시")
             showStartPromptNotification(startedMs, "눌러서 GPS 산책 기록을 시작하세요. (위치 '항상 허용' 필요)")
         }
         return Result.success()
@@ -86,7 +118,7 @@ class AutoWalkConfirmWorker(
 
         val notif = NotificationCompat.Builder(applicationContext, channelId)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("5분째 산책 중이시네요!")
+            .setContentTitle("10분째 산책 중이시네요!")
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setAutoCancel(true)

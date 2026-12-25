@@ -40,6 +40,9 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         const val NOTIF_ID = 2001
         const val ACTION_START = "com.walklog.app.ACTION_START_WALK"
         const val ACTION_START_AUTO = "com.walklog.app.ACTION_START_AUTO_WALK"
+        const val ACTION_START_PREBUFFER = "com.walklog.app.ACTION_START_PREBUFFER"
+        const val ACTION_PROMOTE_AUTO = "com.walklog.app.ACTION_PROMOTE_AUTO"
+        const val ACTION_DISCARD_PREBUFFER = "com.walklog.app.ACTION_DISCARD_PREBUFFER"
         const val ACTION_STOP = "com.walklog.app.ACTION_STOP_WALK"
         const val ACTION_PAUSE = "com.walklog.app.ACTION_PAUSE_WALK"
         const val ACTION_RESUME = "com.walklog.app.ACTION_RESUME_WALK"
@@ -59,6 +62,8 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         const val ACTIVE_GPS_MAX_ACCURACY_M = 18f
 
         @Volatile var isRunning: Boolean = false
+        // True while the 0~10 min auto-walk pre-buffer is unconfirmed (not an active recording yet).
+        @Volatile var isPrebuffering: Boolean = false
         @Volatile var isPaused: Boolean = false
         @Volatile var isAutoPaused: Boolean = false
         @Volatile var isAutoStarted: Boolean = false
@@ -77,6 +82,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         var onStepCallback: ((Int) -> Unit)? = null
         var onAutoSavedCallback: (() -> Unit)? = null
         var onPauseStateCallback: ((Boolean, Boolean) -> Unit)? = null
+        var onAutoRecordingStartedCallback: (() -> Unit)? = null
 
         fun getSnapshotJson(): String {
             synchronized(lock) {
@@ -89,7 +95,9 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                     pts.put(item)
                 }
                 return JSONObject().apply {
-                    put("active", isRunning)
+                    put("active", isRunning && !isPrebuffering)
+                    put("prebuffering", isRunning && isPrebuffering)
+                    put("recording", isRunning && !isPrebuffering)
                     put("paused", isPaused)
                     put("autoPaused", isAutoPaused)
                     put("autoStarted", isAutoStarted)
@@ -111,10 +119,21 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     private var idleAnchorLat: Double = Double.NaN
     private var idleAnchorLng: Double = Double.NaN
     private val idleHandler = Handler(Looper.getMainLooper())
+    private val promoteHandler = Handler(Looper.getMainLooper())
+    private val promoteRunnable = Runnable { promotePrebuffer() }
     private val idleCheckRunnable = object : Runnable {
         override fun run() {
             if (!isRunning) return
             val now = System.currentTimeMillis()
+            if (isPrebuffering) {
+                // Unconfirmed pre-buffer: if sustained movement stops for 2 min, discard it without saving.
+                if (now - lastMovementMs >= AutoWalkManager.AUTO_PAUSE_IDLE_MS) {
+                    discardPrebufferAndStop()
+                    return
+                }
+                idleHandler.postDelayed(this, IDLE_CHECK_INTERVAL_MS)
+                return
+            }
             if (!isPaused) {
                 // Stage 1 (both manual & auto walks): 2 min idle -> auto-pause
                 val idleMs = now - lastMovementMs
@@ -149,29 +168,82 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopTracking()
-                stopSelf()
+                if (isPrebuffering) {
+                    discardPrebufferAndStop()
+                } else {
+                    stopTracking()
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
+                if (isPrebuffering) return START_STICKY
                 isPaused = true
                 isAutoPaused = false
                 updateNotification(force = true)
                 return START_STICKY
             }
             ACTION_RESUME -> {
+                if (isPrebuffering) return START_STICKY
                 isPaused = false
                 isAutoPaused = false
                 lastMovementMs = System.currentTimeMillis()
                 updateNotification(force = true)
                 return START_STICKY
             }
+            ACTION_START_PREBUFFER -> {
+                val detectedStartMs = intent.getLongExtra(EXTRA_DETECTED_START_MS, 0L)
+                if (!isRunning) {
+                    startPrebuffer(detectedStartMs)
+                }
+                return START_STICKY
+            }
+            ACTION_PROMOTE_AUTO -> {
+                if (isPrebuffering) {
+                    promotePrebuffer()
+                } else if (!isRunning) {
+                    // Stale promotion request after the pre-buffer was already discarded: stop cleanly.
+                    stopTracking()
+                    stopSelf()
+                }
+                return START_STICKY
+            }
+            ACTION_DISCARD_PREBUFFER -> {
+                if (isPrebuffering) {
+                    discardPrebufferAndStop()
+                } else if (!isRunning) {
+                    stopSelf()
+                }
+                return START_STICKY
+            }
             ACTION_START_AUTO -> {
                 val detectedStartMs = intent.getLongExtra(EXTRA_DETECTED_START_MS, 0L)
-                startTracking(auto = true, detectedStartMs = detectedStartMs)
+                if (isPrebuffering) {
+                    // Pre-buffer already holds 0~10 min data: promote it in place, never clear it.
+                    promotePrebuffer()
+                } else if (!isRunning) {
+                    startTracking(auto = true, detectedStartMs = detectedStartMs)
+                }
+                return START_STICKY
+            }
+            null -> {
+                // System sticky restart after the process was killed. If a 0~10 min pre-buffer was
+                // still pending, resume it instead of turning it into a manual recording.
+                val pendingStartMs = AutoWalkManager.getWalkDetectedStartMs(this)
+                if (pendingStartMs > 0L && AutoWalkManager.isEnabled(this) &&
+                    System.currentTimeMillis() - pendingStartMs < AutoWalkManager.AUTO_START_DELAY_MS
+                ) {
+                    startPrebuffer(pendingStartMs)
+                } else {
+                    startTracking(auto = false, detectedStartMs = 0L)
+                }
                 return START_STICKY
             }
             else -> {
+                if (isPrebuffering) {
+                    // Manual walk started over an unconfirmed pre-buffer: drop the auto-walk countdown.
+                    AutoWalkManager.cancelPendingConfirmation(this)
+                }
                 startTracking(auto = false, detectedStartMs = 0L)
                 return START_STICKY
             }
@@ -190,10 +262,11 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         }
         val now = System.currentTimeMillis()
         isRunning = true
+        isPrebuffering = false
         isPaused = false
         isAutoPaused = false
         isAutoStarted = auto
-        // Galaxy Watch style: when auto-walk confirms after 5 min, backdate startTimeMs to when walking began
+        // Galaxy Watch style: when auto-walk confirms after 10 min, backdate startTimeMs to when walking began
         val validBackdate = auto && detectedStartMs > 0L && (now - detectedStartMs) in 1_000L..(15L * 60L * 1000L)
         startTimeMs = if (validBackdate) detectedStartMs else now
         lastMovementMs = now
@@ -210,8 +283,57 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         // Apply 2-min auto-pause -> +2-min auto-stop for BOTH manual and auto-started walks
         idleHandler.removeCallbacks(idleCheckRunnable)
         idleHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
+        promoteHandler.removeCallbacks(promoteRunnable)
 
-        val notif = buildNotification()
+        postForegroundNotification(buildNotification())
+        startLocationAndStepUpdates()
+        if (auto) onAutoRecordingStartedCallback?.invoke()
+    }
+
+    /**
+     * Galaxy Watch style pre-buffer: buffer GPS route & steps from minute 0 with a quiet notification,
+     * while the walk is still unconfirmed. No session is saved unless promoted at minute 10.
+     */
+    @SuppressLint("MissingPermission")
+    private fun startPrebuffer(detectedStartMs: Long) {
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            points.clear()
+        }
+        isRunning = true
+        isPrebuffering = true
+        isPaused = false
+        isAutoPaused = false
+        isAutoStarted = true
+        // Session starts at minute 0 (walk detected) so the promoted walk keeps the 0~10 min route & steps.
+        val validBackdate = detectedStartMs > 0L && (now - detectedStartMs) in 0L..(15L * 60L * 1000L)
+        startTimeMs = if (validBackdate) detectedStartMs else now
+        lastMovementMs = now
+        autoPausedAtMs = 0L
+        pausedTotalMs = 0L
+        distanceMeters = 0.0
+        steps = 0
+        initialStepCount = null
+        lastAccuracy = 0f
+        recentStepSamples.clear()
+        idleAnchorLat = Double.NaN
+        idleAnchorLng = Double.NaN
+
+        // While unconfirmed, a sustained stop (2 min) discards the pre-buffer (see idleCheckRunnable).
+        idleHandler.removeCallbacks(idleCheckRunnable)
+        idleHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
+
+        // Service-side promotion timer at minute 10. WorkManager (AutoWalkConfirmWorker) stays as
+        // backup + fallback for when the pre-buffer could not start in the background.
+        promoteHandler.removeCallbacks(promoteRunnable)
+        val promoteDelay = ((startTimeMs + AutoWalkManager.AUTO_START_DELAY_MS) - now).coerceAtLeast(1_000L)
+        promoteHandler.postDelayed(promoteRunnable, promoteDelay)
+
+        postForegroundNotification(buildNotification())
+        startLocationAndStepUpdates()
+    }
+
+    private fun postForegroundNotification(notif: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceCompat.startForeground(
                 this,
@@ -222,7 +344,10 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         } else {
             startForeground(NOTIF_ID, notif)
         }
+    }
 
+    @SuppressLint("MissingPermission")
+    private fun startLocationAndStepUpdates() {
         try {
             locationManager?.let { lm ->
                 // Prefer pure GPS_PROVIDER to avoid Wi-Fi/cell tower jumps around apartments & shops;
@@ -245,14 +370,55 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         }
     }
 
+    /**
+     * Minute 10 confirmation: turn the pre-buffer into an active auto-walk recording WITHOUT clearing
+     * routePoints, distanceMeters, steps or startTimeMs, and upgrade the notification.
+     */
+    private fun promotePrebuffer() {
+        if (!isRunning || !isPrebuffering) return
+        val pendingStartMs = AutoWalkManager.getWalkDetectedStartMs(this)
+        if (pendingStartMs <= 0L || !AutoWalkManager.isEnabled(this) || !KoreanHolidays.isWithinAutoWalkWindow()) {
+            // Pending walk was canceled, auto-walk disabled, or the time window closed: discard, never save.
+            discardPrebufferAndStop()
+            return
+        }
+        promoteHandler.removeCallbacks(promoteRunnable)
+        isPrebuffering = false
+        isAutoStarted = true
+        AutoWalkManager.cancelPendingConfirmation(this)
+        // Upgrade the quiet "산책 감지 확인 중" notification to the normal active tracking notification.
+        postForegroundNotification(buildNotification())
+        AutoWalkManager.setLastEvent(this, "10분 걷기 확인 → 자동 산책 기록 시작 (0~10분 경로 포함)")
+        onAutoRecordingStartedCallback?.invoke()
+    }
+
+    private fun discardPrebufferAndStop() {
+        promoteHandler.removeCallbacks(promoteRunnable)
+        if (isPrebuffering) {
+            AutoWalkManager.cancelPendingConfirmation(this)
+            AutoWalkManager.setLastEvent(this, "걷기 감지 해제 → 10분 미충족, 사전 기록 삭제")
+        }
+        // Discard buffered GPS/steps without saving any walk session.
+        synchronized(lock) {
+            points.clear()
+        }
+        distanceMeters = 0.0
+        steps = 0
+        startTimeMs = 0L
+        stopTracking()
+        stopSelf()
+    }
+
     private fun stopTracking() {
         isRunning = false
+        isPrebuffering = false
         isPaused = false
         isAutoPaused = false
         isAutoStarted = false
         autoPausedAtMs = 0L
         pausedTotalMs = 0L
         idleHandler.removeCallbacks(idleCheckRunnable)
+        promoteHandler.removeCallbacks(promoteRunnable)
         try { locationManager?.removeUpdates(this) } catch (_: Exception) {}
         try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
         try { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
@@ -386,6 +552,11 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
     override fun onLocationChanged(location: Location) {
         if (!isRunning) return
+        // Prompt promotion even if the Handler timer was delayed while the device was dozing.
+        if (isPrebuffering && System.currentTimeMillis() >= startTimeMs + AutoWalkManager.AUTO_START_DELAY_MS) {
+            promotePrebuffer()
+            if (!isRunning) return
+        }
         // Respect manual pause; during auto-pause keep watching for sustained GPS movement to auto-resume
         if (isPaused && !isAutoPaused) return
         if (!location.hasAccuracy() || location.accuracy <= 0f || location.accuracy >= MAX_ACCURACY_METERS) return
@@ -511,12 +682,22 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val km = String.format("%.2f km", distanceMeters / 1000.0)
-        val titleText = if (isAutoStarted) "산책로그 · 자동 산책 기록 중" else "산책로그 · 실시간 산책 기록 중"
-        val statusText = when {
-            isAutoPaused -> "자동 일시정지 (다시 걸으면 재개 · 2분 뒤 자동 종료)"
-            isPaused -> "일시정지됨 · $km · ${steps}걸음"
-            else -> "$km · ${steps}걸음 · 화면 꺼도 기록 중"
+        val titleText: String
+        val statusText: String
+        if (isPrebuffering) {
+            // Quiet pre-buffer notification: route & steps are being buffered from minute 0.
+            val elapsedMin = ((System.currentTimeMillis() - startTimeMs) / 60_000L)
+                .coerceIn(0L, AutoWalkManager.AUTO_START_DELAY_MINUTES)
+            titleText = "산책로그 · 산책 감지 확인 중"
+            statusText = "산책 감지 확인 중… (${elapsedMin}분/${AutoWalkManager.AUTO_START_DELAY_MINUTES}분 · 10분 지속 시 자동 기록)"
+        } else {
+            val km = String.format("%.2f km", distanceMeters / 1000.0)
+            titleText = if (isAutoStarted) "산책로그 · 자동 산책 기록 중" else "산책로그 · 실시간 산책 기록 중"
+            statusText = when {
+                isAutoPaused -> "자동 일시정지 (다시 걸으면 재개 · 2분 뒤 자동 종료)"
+                isPaused -> "일시정지됨 · $km · ${steps}걸음"
+                else -> "$km · ${steps}걸음 · 화면 꺼도 기록 중"
+            }
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -525,6 +706,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(isPrebuffering)
             .setContentIntent(pi)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
@@ -532,7 +714,9 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
     private fun updateNotification(force: Boolean) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastNotifUpdateMs < 4000L) return
+        // Pre-buffer only shows elapsed minutes, so refresh less often than active tracking.
+        val minIntervalMs = if (isPrebuffering) 30_000L else 4_000L
+        if (!force && now - lastNotifUpdateMs < minIntervalMs) return
         lastNotifUpdateMs = now
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         mgr.notify(NOTIF_ID, buildNotification())

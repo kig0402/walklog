@@ -25,8 +25,12 @@ object AutoWalkManager {
     private const val KEY_WALK_START_MS = "walk_detected_start_ms"
     private const val KEY_PENDING_WALKS = "pending_auto_walks_json"
     private const val KEY_LAST_EVENT = "auto_walk_last_event"
-    private const val CONFIRM_WORK_NAME = "walklog_autowalk_confirm_5min"
-    const val AUTO_START_DELAY_MINUTES = 5L
+    private const val CONFIRM_WORK_NAME = "walklog_autowalk_confirm_10min"
+    // Stale 5-minute confirm work from older app versions; canceled whenever pending state is cleared.
+    private val LEGACY_CONFIRM_WORK_NAMES = listOf("walklog_autowalk_confirm_5min")
+    const val AUTO_START_DELAY_MINUTES = 10L
+    const val AUTO_START_DELAY_MS = AUTO_START_DELAY_MINUTES * 60L * 1000L
+    const val STALE_PENDING_GRACE_MS = 2L * 60L * 1000L
     const val AUTO_PAUSE_IDLE_MS = 2L * 60L * 1000L       // 2 min idle -> auto-pause
     const val AUTO_STOP_AFTER_PAUSE_MS = 2L * 60L * 1000L // +2 min idle while auto-paused -> auto-stop
     const val AUTO_STOP_IDLE_MS = AUTO_PAUSE_IDLE_MS
@@ -43,6 +47,7 @@ object AutoWalkManager {
         if (enabled) {
             registerTransitions(context)
         } else {
+            if (WalkTrackingService.isPrebuffering) discardPrebuffer(context)
             cancelPendingConfirmation(context)
             unregisterTransitions(context)
         }
@@ -147,11 +152,40 @@ object AutoWalkManager {
         if (WalkTrackingService.isRunning) return
         if (!KoreanHolidays.isWithinAutoWalkWindow()) return
 
+        val now = System.currentTimeMillis()
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val existing = sp.getLong(KEY_WALK_START_MS, 0L)
-        if (existing > 0L) return // already counting down 5 minutes
+        if (existing > 0L) {
+            // Already counting down 10 minutes. Reset only if the pending state is stale
+            // (e.g. the confirm worker was lost) so auto-walk never stays stuck.
+            if (now - existing < AUTO_START_DELAY_MS + STALE_PENDING_GRACE_MS) return
+            clearPendingStart(context)
+        }
 
-        sp.edit().putLong(KEY_WALK_START_MS, System.currentTimeMillis()).apply()
+        sp.edit().putLong(KEY_WALK_START_MS, now).apply()
+
+        // Galaxy Watch style: immediately start buffering GPS route & steps from minute 0 so the
+        // first 10 minutes are not lost when the walk is confirmed at minute 10.
+        // If the OS blocks a background foreground-service start (battery optimization), the
+        // confirm worker still falls back to a prompt notification at minute 10.
+        if (hasFineLocation(context) && hasBackgroundLocation(context)) {
+            try {
+                val intent = Intent(context, WalkTrackingService::class.java).apply {
+                    action = WalkTrackingService.ACTION_START_PREBUFFER
+                    putExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, now)
+                }
+                ContextCompat.startForegroundService(context, intent)
+                setLastEvent(context, "걷기 감지 → 0~10분 경로 미리 기록 중 (10분 지속 시 자동 기록)")
+            } catch (e: Exception) {
+                setLastEvent(
+                    context,
+                    "걷기 감지 → 사전 기록 시작 차단됨(${e.javaClass.simpleName}) · 10분 뒤 알림으로 안내"
+                )
+            }
+        } else {
+            setLastEvent(context, "걷기 감지 → 위치 '항상 허용' 미설정 · 10분 뒤 알림으로 안내")
+        }
+
         val req = OneTimeWorkRequestBuilder<AutoWalkConfirmWorker>()
             .setInitialDelay(AUTO_START_DELAY_MINUTES, TimeUnit.MINUTES)
             .build()
@@ -163,7 +197,28 @@ object AutoWalkManager {
     }
 
     fun onWalkExitedOrStill(context: Context) {
+        val hadPending = getWalkDetectedStartMs(context) > 0L
+        // Discard only an unconfirmed pre-buffer; an already-promoted active recording is
+        // handled by the service's own auto-pause / auto-stop logic.
+        if (WalkTrackingService.isPrebuffering) {
+            discardPrebuffer(context)
+        }
         cancelPendingConfirmation(context)
+        if (hadPending || WalkTrackingService.isPrebuffering) {
+            setLastEvent(context, "걷기 감지 해제 → 10분 미충족, 사전 기록 삭제")
+        }
+    }
+
+    fun discardPrebuffer(context: Context) {
+        try {
+            val intent = Intent(context, WalkTrackingService::class.java).apply {
+                action = WalkTrackingService.ACTION_DISCARD_PREBUFFER
+            }
+            context.startService(intent)
+        } catch (_: Exception) {
+            // Even if this intent cannot be delivered, the service's promotion timer checks the
+            // cleared pending-start timestamp and discards the pre-buffer by itself.
+        }
     }
 
     fun getWalkDetectedStartMs(context: Context): Long {
@@ -171,12 +226,21 @@ object AutoWalkManager {
             .getLong(KEY_WALK_START_MS, 0L)
     }
 
-    fun cancelPendingConfirmation(context: Context) {
+    /** Clears only the pending-start timestamp (safe to call from inside AutoWalkConfirmWorker). */
+    fun clearPendingStart(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(KEY_WALK_START_MS, 0L)
             .apply()
+    }
+
+    fun cancelPendingConfirmation(context: Context) {
+        clearPendingStart(context)
         try {
-            WorkManager.getInstance(context).cancelUniqueWork(CONFIRM_WORK_NAME)
+            val wm = WorkManager.getInstance(context)
+            wm.cancelUniqueWork(CONFIRM_WORK_NAME)
+            for (legacy in LEGACY_CONFIRM_WORK_NAMES) {
+                wm.cancelUniqueWork(legacy)
+            }
         } catch (_: Exception) {
         }
     }

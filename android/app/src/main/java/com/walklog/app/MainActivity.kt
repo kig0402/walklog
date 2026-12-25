@@ -365,7 +365,7 @@ class MainActivity : AppCompatActivity() {
                     putExtra(WalkTrackingService.EXTRA_DETECTED_START_MS, detectedStartMs)
                 }
                 ContextCompat.startForegroundService(this, svc)
-                AutoWalkManager.setLastEvent(this, "알림 탭 → 5분 시점부터 자동 산책 시작")
+                AutoWalkManager.setLastEvent(this, "알림 탭 → 10분 시점부터 자동 산책 시작")
             } catch (_: Exception) {
                 pendingAutoStartWalk = true
             }
@@ -408,6 +408,7 @@ class MainActivity : AppCompatActivity() {
         WalkTrackingService.onStepCallback = null
         WalkTrackingService.onAutoSavedCallback = null
         WalkTrackingService.onPauseStateCallback = null
+        WalkTrackingService.onAutoRecordingStartedCallback = null
         super.onDestroy()
     }
 
@@ -423,6 +424,12 @@ class MainActivity : AppCompatActivity() {
         }
         WalkTrackingService.onPauseStateCallback = { paused, autoPaused ->
             evalJs("window.onNativePauseStateChanged && window.onNativePauseStateChanged($paused, $autoPaused);")
+        }
+        WalkTrackingService.onAutoRecordingStartedCallback = {
+            // Auto walk started (minute-10 promotion from pre-buffer, or fallback start):
+            // JS attaches the live walk UI with the 0~10 min route buffers.
+            pushTrackingSnapshotToWeb()
+            evalJs("window.onAutoWalkStatusChanged && window.onAutoWalkStatusChanged();")
         }
     }
 
@@ -963,6 +970,8 @@ class MainActivity : AppCompatActivity() {
         fun getAutoWalkStatus(): String {
             return JSONObject().apply {
                 put("enabled", AutoWalkManager.isEnabled(applicationContext))
+                put("prebuffering", WalkTrackingService.isPrebuffering)
+                put("recording", WalkTrackingService.isRunning && !WalkTrackingService.isPrebuffering)
                 put("hasActivityPerm", AutoWalkManager.hasActivityPermission(applicationContext))
                 put("hasFineLocation", AutoWalkManager.hasFineLocation(applicationContext))
                 put("hasBgLocation", AutoWalkManager.hasBackgroundLocation(applicationContext))
