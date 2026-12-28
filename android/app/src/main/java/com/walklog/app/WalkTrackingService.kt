@@ -54,12 +54,8 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         const val MIN_DISTANCE_METERS = 4.0     // Reject stationary drift (< 4m)
         const val MIN_TIME_DELTA_SEC = 0.5      // Floor for time delta (s)
 
-        // Galaxy Watch-style auto-stop idle detection constants (prevents indoor jitter from resetting idle timer)
-        const val IDLE_CHECK_INTERVAL_MS = 10_000L
-        const val ACTIVE_STEP_WINDOW_MS = 30_000L
-        const val ACTIVE_STEP_MIN_COUNT = 12
-        const val ACTIVE_GPS_MIN_DISPLACEMENT_M = 20.0
-        const val ACTIVE_GPS_MAX_ACCURACY_M = 18f
+        // Galaxy Watch-style idle detection constants live in WalkIdlePolicy (pure, unit-testable):
+        // auto walks -> 2 min pause + 2 min stop, manual walks -> 10 s pause, instant resume, never auto-stop.
 
         @Volatile var isRunning: Boolean = false
         // True while the 0~10 min auto-walk pre-buffer is unconfirmed (not an active recording yet).
@@ -81,7 +77,8 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         var onPointCallback: ((Double, Double, Float) -> Unit)? = null
         var onStepCallback: ((Int) -> Unit)? = null
         var onAutoSavedCallback: (() -> Unit)? = null
-        var onPauseStateCallback: ((Boolean, Boolean) -> Unit)? = null
+        // paused, autoPaused, isAutoSession (true = auto-detected walk, false = manual start)
+        var onPauseStateCallback: ((Boolean, Boolean, Boolean) -> Unit)? = null
         var onAutoRecordingStartedCallback: (() -> Unit)? = null
 
         fun getSnapshotJson(): String {
@@ -101,6 +98,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                     put("paused", isPaused)
                     put("autoPaused", isAutoPaused)
                     put("autoStarted", isAutoStarted)
+                    put("autoSession", isAutoStarted)
                     put("startTime", startTimeMs)
                     put("distanceM", distanceMeters)
                     put("steps", steps)
@@ -125,34 +123,43 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         override fun run() {
             if (!isRunning) return
             val now = System.currentTimeMillis()
-            if (isPrebuffering) {
-                // Unconfirmed pre-buffer: if sustained movement stops for 2 min, discard it without saving.
-                if (now - lastMovementMs >= AutoWalkManager.AUTO_PAUSE_IDLE_MS) {
+            val autoSession = isAutoStarted
+            when (WalkIdlePolicy.nextIdleAction(
+                isPrebuffering = isPrebuffering,
+                isPaused = isPaused,
+                isAutoPaused = isAutoPaused,
+                isAutoSession = autoSession,
+                idleMs = now - lastMovementMs,
+                pausedIdleMs = now - autoPausedAtMs
+            )) {
+                WalkIdlePolicy.IdleTickAction.DISCARD_PREBUFFER -> {
+                    // Unconfirmed pre-buffer: sustained movement stopped for 2 min -> discard without saving.
                     discardPrebufferAndStop()
                     return
                 }
-                idleHandler.postDelayed(this, IDLE_CHECK_INTERVAL_MS)
-                return
-            }
-            if (!isPaused) {
-                // Stage 1 (both manual & auto walks): 2 min idle -> auto-pause
-                val idleMs = now - lastMovementMs
-                if (idleMs >= AutoWalkManager.AUTO_PAUSE_IDLE_MS) {
+                WalkIdlePolicy.IdleTickAction.AUTO_PAUSE -> {
+                    // Auto walk: 2 min idle. Manual walk: 10 s idle (Galaxy Watch style).
                     isPaused = true
                     isAutoPaused = true
                     autoPausedAtMs = now
                     updateNotification(force = true)
-                    onPauseStateCallback?.invoke(true, true)
+                    onPauseStateCallback?.invoke(true, true, autoSession)
                 }
-            } else if (isAutoPaused) {
-                // Stage 2: additional 2 min idle while auto-paused -> auto-stop & save
-                val pausedIdleMs = now - autoPausedAtMs
-                if (pausedIdleMs >= AutoWalkManager.AUTO_STOP_AFTER_PAUSE_MS) {
+                WalkIdlePolicy.IdleTickAction.AUTO_STOP -> {
+                    // Auto walk only: additional 2 min idle while auto-paused -> auto-stop & save.
+                    // Manual walks never auto-stop; only the user's stop button ends them.
                     autoFinishAndSave()
                     return
                 }
+                WalkIdlePolicy.IdleTickAction.NONE -> {}
             }
-            idleHandler.postDelayed(this, IDLE_CHECK_INTERVAL_MS)
+            // Manual sessions are checked every 2 s so the 10 s auto-pause is not delayed by the 10 s tick.
+            val intervalMs = if (isPrebuffering) {
+                WalkIdlePolicy.AUTO_IDLE_CHECK_INTERVAL_MS
+            } else {
+                WalkIdlePolicy.idleCheckIntervalMs(autoSession)
+            }
+            idleHandler.postDelayed(this, intervalMs)
         }
     }
 
@@ -280,9 +287,9 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         idleAnchorLat = Double.NaN
         idleAnchorLng = Double.NaN
 
-        // Apply 2-min auto-pause -> +2-min auto-stop for BOTH manual and auto-started walks
+        // Auto walks: 2-min auto-pause -> +2-min auto-stop. Manual walks: 10 s auto-pause, never auto-stop.
         idleHandler.removeCallbacks(idleCheckRunnable)
-        idleHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
+        idleHandler.postDelayed(idleCheckRunnable, WalkIdlePolicy.idleCheckIntervalMs(auto))
         promoteHandler.removeCallbacks(promoteRunnable)
 
         postForegroundNotification(buildNotification())
@@ -321,7 +328,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
         // While unconfirmed, a sustained stop (2 min) discards the pre-buffer (see idleCheckRunnable).
         idleHandler.removeCallbacks(idleCheckRunnable)
-        idleHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
+        idleHandler.postDelayed(idleCheckRunnable, WalkIdlePolicy.AUTO_IDLE_CHECK_INTERVAL_MS)
 
         // Service-side promotion timer at minute 10. WorkManager (AutoWalkConfirmWorker) stays as
         // backup + fallback for when the pre-buffer could not start in the background.
@@ -434,7 +441,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         autoPausedAtMs = 0L
         lastMovementMs = now
         updateNotification(force = true)
-        onPauseStateCallback?.invoke(false, false)
+        onPauseStateCallback?.invoke(false, false, isAutoStarted)
     }
 
     private fun autoFinishAndSave() {
@@ -558,22 +565,24 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             if (!isRunning) return
         }
         // Respect manual pause; during auto-pause keep watching for sustained GPS movement to auto-resume
-        if (isPaused && !isAutoPaused) return
+        if (WalkIdlePolicy.ignoresSensorInput(isPaused, isAutoPaused)) return
         if (!location.hasAccuracy() || location.accuracy <= 0f || location.accuracy >= MAX_ACCURACY_METERS) return
 
         lastAccuracy = location.accuracy
         val lat = location.latitude
         val lng = location.longitude
         val now = System.currentTimeMillis()
+        val autoSession = isAutoStarted
 
-        // Check sustained GPS displacement (>= 20m from stationary anchor with good accuracy)
+        // Check sustained GPS displacement from the stationary anchor with good accuracy
+        // (auto: >= 20 m; manual: >= 8 m so movement is recognized inside the 10 s idle window)
         var sustainedGpsMove = false
         if (idleAnchorLat.isNaN() || idleAnchorLng.isNaN()) {
             idleAnchorLat = lat
             idleAnchorLng = lng
-        } else if (location.accuracy <= ACTIVE_GPS_MAX_ACCURACY_M) {
+        } else if (location.accuracy <= WalkIdlePolicy.gpsMaxAccuracyM(autoSession)) {
             val disp = haversineMeters(idleAnchorLat, idleAnchorLng, lat, lng)
-            if (disp >= ACTIVE_GPS_MIN_DISPLACEMENT_M) {
+            if (disp >= WalkIdlePolicy.gpsMinDisplacementM(autoSession)) {
                 sustainedGpsMove = true
                 idleAnchorLat = lat
                 idleAnchorLng = lng
@@ -614,15 +623,17 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     override fun onSensorChanged(event: SensorEvent?) {
         if (!isRunning || event == null) return
         // Respect manual pause; during auto-pause keep watching steps to auto-resume on sustained walking
-        if (isPaused && !isAutoPaused) return
+        if (WalkIdlePolicy.ignoresSensorInput(isPaused, isAutoPaused)) return
         if (event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
             val total = event.values.firstOrNull() ?: return
             if (initialStepCount == null) initialStepCount = total
             val delta = (total - (initialStepCount ?: total)).toInt().coerceAtLeast(0)
             if (delta > steps) {
                 val now = System.currentTimeMillis()
+                val autoSession = isAutoStarted
                 recentStepSamples.addLast(Pair(now, delta))
-                while (recentStepSamples.isNotEmpty() && now - recentStepSamples.first().first > ACTIVE_STEP_WINDOW_MS) {
+                val windowMs = WalkIdlePolicy.stepWindowMs(autoSession)
+                while (recentStepSamples.isNotEmpty() && now - recentStepSamples.first().first > windowMs) {
                     recentStepSamples.removeFirst()
                 }
                 val windowSteps = if (recentStepSamples.size >= 2) {
@@ -630,7 +641,8 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 } else {
                     0
                 }
-                val sustainedWalk = windowSteps >= ACTIVE_STEP_MIN_COUNT
+                // Auto: >= 12 steps / 30 s. Manual: >= 4 steps / 12 s so walking resumes almost instantly.
+                val sustainedWalk = WalkIdlePolicy.isSustainedWalk(windowSteps, autoSession)
                 if (isAutoPaused) {
                     if (!sustainedWalk) return
                     resumeFromAutoPause(now)
@@ -694,7 +706,11 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
             val km = String.format("%.2f km", distanceMeters / 1000.0)
             titleText = if (isAutoStarted) "산책로그 · 자동 산책 기록 중" else "산책로그 · 실시간 산책 기록 중"
             statusText = when {
-                isAutoPaused -> "자동 일시정지 (다시 걸으면 재개 · 2분 뒤 자동 종료)"
+                isAutoPaused -> if (isAutoStarted) {
+                    "자동 일시정지 (다시 걸으면 재개 · 2분 뒤 자동 종료)"
+                } else {
+                    "자동 일시정지 (다시 걸으면 재개 · 종료 버튼으로 종료)"
+                }
                 isPaused -> "일시정지됨 · $km · ${steps}걸음"
                 else -> "$km · ${steps}걸음 · 화면 꺼도 기록 중"
             }

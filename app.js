@@ -61,6 +61,7 @@
   let liveWalk = {
     active: false,
     paused: false,
+    autoSession: false,
     startTime: 0,
     elapsedSec: 0,
     timerId: null,
@@ -1222,14 +1223,20 @@
     importPendingAutoWalks();
   };
 
-  window.onNativePauseStateChanged = function (paused, autoPaused) {
+  window.onNativePauseStateChanged = function (paused, autoPaused, autoSession) {
     if (!liveWalk.active) return;
+    if (typeof autoSession === 'boolean') liveWalk.autoSession = autoSession;
     liveWalk.paused = !!paused;
     const btnPause = document.getElementById('btnPauseLive');
     if (btnPause) btnPause.textContent = liveWalk.paused ? '계속하기' : '일시정지';
     updateLiveUI();
     if (autoPaused && paused) {
-      showToast('2분간 움직임이 없어 자동 일시정지되었습니다. (추가 2분 정지 시 자동 종료)');
+      // Auto walk: 2 min pause + 2 min auto-stop. Manual walk: 10 s pause, resumes on movement, never auto-stops.
+      if (liveWalk.autoSession) {
+        showToast('2분간 움직임이 없어 자동 일시정지되었습니다. (추가 2분 정지 시 자동 종료)');
+      } else {
+        showToast('10초간 움직임이 없어 자동 일시정지되었습니다. (다시 걸으면 재개 · 직접 종료)');
+      }
     } else if (!paused) {
       showToast('움직임이 감지되어 산책을 자동으로 재개합니다.');
     }
@@ -1261,6 +1268,8 @@
       }
       // Pre-buffer (0~10 min before auto-walk confirmation) or a stopped service is not a live walk yet.
       if (!liveWalk.active) return;
+      if (typeof snap.autoSession === 'boolean') liveWalk.autoSession = snap.autoSession;
+      else if (typeof snap.autoStarted === 'boolean') liveWalk.autoSession = snap.autoStarted;
       const gps = window.WalkLogGpsFilter;
       if (Array.isArray(snap.points) && snap.points.length > 0) {
         const cleaned = gps ? gps.filterLiveTrack(snap.points) : snap.points;
@@ -3144,6 +3153,7 @@
     liveWalk = {
       active: true,
       paused: false,
+      autoSession: false,
       startTime: Date.now(),
       elapsedSec: 0,
       timerId: null,

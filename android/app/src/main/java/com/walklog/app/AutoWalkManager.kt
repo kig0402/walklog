@@ -31,9 +31,12 @@ object AutoWalkManager {
     const val AUTO_START_DELAY_MINUTES = 10L
     const val AUTO_START_DELAY_MS = AUTO_START_DELAY_MINUTES * 60L * 1000L
     const val STALE_PENDING_GRACE_MS = 2L * 60L * 1000L
-    const val AUTO_PAUSE_IDLE_MS = 2L * 60L * 1000L       // 2 min idle -> auto-pause
-    const val AUTO_STOP_AFTER_PAUSE_MS = 2L * 60L * 1000L // +2 min idle while auto-paused -> auto-stop
+    // Auto (10-min detected) walk idle policy. Manual walks use a separate 10 s auto-pause and
+    // never auto-stop — see WalkIdlePolicy.
+    const val AUTO_PAUSE_IDLE_MS = WalkIdlePolicy.AUTO_PAUSE_IDLE_MS
+    const val AUTO_STOP_AFTER_PAUSE_MS = WalkIdlePolicy.AUTO_STOP_AFTER_PAUSE_MS
     const val AUTO_STOP_IDLE_MS = AUTO_PAUSE_IDLE_MS
+    const val MANUAL_AUTO_PAUSE_IDLE_MS = WalkIdlePolicy.MANUAL_AUTO_PAUSE_IDLE_MS // 10 s idle -> auto-pause (manual walk)
 
     fun isEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

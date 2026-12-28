@@ -422,8 +422,8 @@ class MainActivity : AppCompatActivity() {
         WalkTrackingService.onAutoSavedCallback = {
             evalJs("window.onNativePendingAutoWalks && window.onNativePendingAutoWalks();")
         }
-        WalkTrackingService.onPauseStateCallback = { paused, autoPaused ->
-            evalJs("window.onNativePauseStateChanged && window.onNativePauseStateChanged($paused, $autoPaused);")
+        WalkTrackingService.onPauseStateCallback = { paused, autoPaused, autoSession ->
+            evalJs("window.onNativePauseStateChanged && window.onNativePauseStateChanged($paused, $autoPaused, $autoSession);")
         }
         WalkTrackingService.onAutoRecordingStartedCallback = {
             // Auto walk started (minute-10 promotion from pre-buffer, or fallback start):
