@@ -379,6 +379,64 @@
     return `${m}/${d}`;
   }
 
+  // ---------------- Deep link (?date=YYYY-MM-DD) ----------------
+  const DEEP_LINK_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+  function isValidDeepLinkDate(key) {
+    if (typeof key !== 'string' || !DEEP_LINK_DATE_RE.test(key)) return false;
+    const [y, m, d] = key.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  }
+
+  function readDeepLinkDate() {
+    let dateStr = null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (!params.has('date')) return null;
+      const raw = params.get('date') || '';
+      dateStr = raw.trim();
+      // 쿼리만 제거해 새로고침 시 같은 날짜로 반복 이동하지 않게 한다 (경로·해시는 유지)
+      params.delete('date');
+      const qs = params.toString();
+      const cleanUrl = window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
+      window.history.replaceState(window.history.state, '', cleanUrl);
+    } catch (_) {
+      // replaceState가 막히는 환경(파일 URL 등)에서도 파싱 결과는 그대로 사용한다
+    }
+    return isValidDeepLinkDate(dateStr) ? dateStr : null;
+  }
+
+  function hasDayRecord(dateKey) {
+    const rec = store.days[dateKey];
+    const hasDay = !!rec && (
+      Number(rec.steps || 0) > 0 ||
+      Number(rec.distanceKm || 0) > 0 ||
+      Number(rec.durationMin || 0) > 0 ||
+      Boolean(String(rec.memo || '').trim())
+    );
+    const hasSession = store.sessions.some((s) => s && s.date === dateKey);
+    return hasDay || hasSession;
+  }
+
+  // ?date= 로 들어온 날짜를 읽기 전용으로 보여준다 (기존 기록 데이터는 변경·삭제하지 않음)
+  function applyDeepLinkDate(dateKey) {
+    const dt = parseDateKey(dateKey);
+    selectedDate = dateKey;
+    calYear = dt.getFullYear();
+    calMonth = dt.getMonth();
+    const diffDays = Math.round((dt - parseDateKey(toDateKey(new Date()))) / 86400000);
+    if (diffDays <= 0) {
+      todayViewOffset = diffDays;
+      switchTab('today');
+    } else {
+      switchTab('calendar');
+    }
+    if (!hasDayRecord(dateKey)) {
+      showToast(`${dateKey} 산책 기록이 없습니다`);
+    }
+  }
+
   function formatNumber(n) {
     return Math.round(n || 0).toLocaleString('ko-KR');
   }
@@ -4708,6 +4766,8 @@
     }
     updateSyncSubtitle();
     renderAll();
+    const deepLinkDate = readDeepLinkDate();
+    if (deepLinkDate) applyDeepLinkDate(deepLinkDate);
     checkNativeStatus();
     importPendingAutoWalks();
     initFirebase();
