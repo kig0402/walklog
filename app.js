@@ -71,6 +71,13 @@
   };
 
   const isNative = () => typeof window.WalkLogNative !== 'undefined';
+  // 외부 Android WebView(예: 라이프 스탬프 인앱 브라우저)도 시스템 바 인셋을 자체적으로 그리므로
+  // env(safe-area-inset-*)를 한 번 더 적용하지 않는다. iOS WKWebView는 Android가 아니므로 제외된다.
+  const isAndroidWebView = () => {
+    const ua = navigator.userAgent || '';
+    if (!/Android/i.test(ua)) return false;
+    return /\bwv\b/i.test(ua) || (/Version\/[\d.]+/i.test(ua) && /Chrome\/\d+/i.test(ua));
+  };
 
   // ---------------- Utilities ----------------
   function loadJSON(key, fallback) {
@@ -825,21 +832,8 @@
     const btn = document.getElementById('btnHcAction');
 
     if (!isNative()) {
-      banner.classList.remove('hidden');
-      title.textContent = '웹 미리보기 모드';
-      desc.textContent = '갤럭시 S25 APK에서는 삼성 건강과 자동 연동됩니다.';
-      btn.textContent = settings.demoLoaded ? '샘플 지우기' : '샘플 보기';
-      btn.onclick = () => {
-        if (settings.demoLoaded) {
-          clearDemoData();
-          showToast('샘플 데이터를 지웠습니다.');
-        } else {
-          loadDemoData();
-          showToast('샘플 데이터를 불러왔습니다.');
-        }
-        checkNativeStatus();
-        renderAll();
-      };
+      // 웹 미리보기 모드 / 샘플 보기 배너는 노출하지 않는다 (실제 삼성 건강 연동 안내는 isNative()에서만 표시)
+      banner.classList.add('hidden');
       document.getElementById('syncStatusText').textContent = '웹 브라우저 모드';
       return;
     }
@@ -4752,6 +4746,8 @@
   function init() {
     if (isNative()) {
       document.documentElement.classList.add('is-native');
+    } else if (isAndroidWebView()) {
+      document.documentElement.classList.add('is-android-webview');
     }
     applyTheme();
     applyFontScale();
