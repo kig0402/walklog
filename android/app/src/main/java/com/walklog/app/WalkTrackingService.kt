@@ -38,6 +38,10 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     companion object {
         const val CHANNEL_ID = "walk_tracking_channel"
         const val NOTIF_ID = 2001
+        const val REMINDER_CHANNEL_ID = "walklog_idle_reminder"
+        const val REMINDER_NOTIFICATION_ID = 2004
+        private const val REMINDER_OPEN_REQUEST_CODE = 2004
+        private const val REMINDER_STOP_REQUEST_CODE = 2005
         const val ACTION_START = "com.walklog.app.ACTION_START_WALK"
         const val ACTION_START_AUTO = "com.walklog.app.ACTION_START_AUTO_WALK"
         const val ACTION_START_PREBUFFER = "com.walklog.app.ACTION_START_PREBUFFER"
@@ -56,6 +60,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
 
         // Galaxy Watch-style idle detection constants live in WalkIdlePolicy (pure, unit-testable):
         // auto walks -> 2 min pause + 2 min stop, manual walks -> 10 s pause, instant resume, never auto-stop.
+        // Manual walks also get one 15-min no-movement reminder notification.
 
         @Volatile var isRunning: Boolean = false
         // True while the 0~10 min auto-walk pre-buffer is unconfirmed (not an active recording yet).
@@ -113,6 +118,8 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var initialStepCount: Float? = null
     private var lastNotifUpdateMs: Long = 0L
+    // Manual walk: 15-min no-movement reminder already sent for the current idle period.
+    @Volatile private var manualIdleReminderSent: Boolean = false
     private val recentStepSamples = ArrayDeque<Pair<Long, Int>>()
     private var idleAnchorLat: Double = Double.NaN
     private var idleAnchorLng: Double = Double.NaN
@@ -153,6 +160,20 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 }
                 WalkIdlePolicy.IdleTickAction.NONE -> {}
             }
+            // Manual session: 15 min without movement while auto-paused -> one-time reminder.
+            // Never auto-stops; the user ends the walk themselves.
+            if (WalkIdlePolicy.shouldSendManualIdleReminder(
+                    isAutoSession = autoSession,
+                    isPrebuffering = isPrebuffering,
+                    isPaused = isPaused,
+                    isAutoPaused = isAutoPaused,
+                    reminderSent = manualIdleReminderSent,
+                    idleMs = now - lastMovementMs,
+                    pausedIdleMs = now - autoPausedAtMs
+                )) {
+                manualIdleReminderSent = true
+                showManualIdleReminderNotification()
+            }
             // Manual sessions are checked every 2 s so the 10 s auto-pause is not delayed by the 10 s tick.
             val intervalMs = if (isPrebuffering) {
                 WalkIdlePolicy.AUTO_IDLE_CHECK_INTERVAL_MS
@@ -187,6 +208,8 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 if (isPrebuffering) return START_STICKY
                 isPaused = true
                 isAutoPaused = false
+                // User-pressed pause is intentional: drop any pending/visible idle reminder state.
+                resetManualIdleReminder()
                 updateNotification(force = true)
                 return START_STICKY
             }
@@ -195,6 +218,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 isPaused = false
                 isAutoPaused = false
                 lastMovementMs = System.currentTimeMillis()
+                resetManualIdleReminder()
                 updateNotification(force = true)
                 return START_STICKY
             }
@@ -286,6 +310,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         recentStepSamples.clear()
         idleAnchorLat = Double.NaN
         idleAnchorLng = Double.NaN
+        resetManualIdleReminder()
 
         // Auto walks: 2-min auto-pause -> +2-min auto-stop. Manual walks: 10 s auto-pause, never auto-stop.
         idleHandler.removeCallbacks(idleCheckRunnable)
@@ -325,6 +350,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         recentStepSamples.clear()
         idleAnchorLat = Double.NaN
         idleAnchorLng = Double.NaN
+        resetManualIdleReminder()
 
         // While unconfirmed, a sustained stop (2 min) discards the pre-buffer (see idleCheckRunnable).
         idleHandler.removeCallbacks(idleCheckRunnable)
@@ -392,6 +418,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         promoteHandler.removeCallbacks(promoteRunnable)
         isPrebuffering = false
         isAutoStarted = true
+        resetManualIdleReminder()
         AutoWalkManager.cancelPendingConfirmation(this)
         // Upgrade the quiet "산책 감지 확인 중" notification to the normal active tracking notification.
         postForegroundNotification(buildNotification())
@@ -424,6 +451,7 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         isAutoStarted = false
         autoPausedAtMs = 0L
         pausedTotalMs = 0L
+        resetManualIdleReminder()
         idleHandler.removeCallbacks(idleCheckRunnable)
         promoteHandler.removeCallbacks(promoteRunnable)
         try { locationManager?.removeUpdates(this) } catch (_: Exception) {}
@@ -440,8 +468,67 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
         isPaused = false
         autoPausedAtMs = 0L
         lastMovementMs = now
+        // Movement resumed: clear the reminder so a later 15-min idle can remind once again.
+        resetManualIdleReminder()
         updateNotification(force = true)
         onPauseStateCallback?.invoke(false, false, isAutoStarted)
+    }
+
+    private fun resetManualIdleReminder() {
+        manualIdleReminderSent = false
+        cancelManualIdleReminderNotification()
+    }
+
+    private fun cancelManualIdleReminderNotification() {
+        try {
+            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            mgr.cancel(REMINDER_NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * One-time heads-up reminder for a manual walk auto-paused for 15 min with no movement.
+     * Tapping the notification opens the app; the "산책 종료" action sends ACTION_STOP.
+     * This never saves or auto-stops the session by itself.
+     */
+    private fun showManualIdleReminderNotification() {
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openPi = PendingIntent.getActivity(
+            this,
+            REMINDER_OPEN_REQUEST_CODE,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = Intent(this, WalkTrackingService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPi = PendingIntent.getService(
+            this,
+            REMINDER_STOP_REQUEST_CODE,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val message = "15분간 움직임이 없어요. 산책을 마쳤다면 종료 버튼을 눌러 주세요."
+        val notif = NotificationCompat.Builder(this, REMINDER_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("산책 기록이 아직 켜져 있어요")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .addAction(0, "산책 종료", stopPi)
+            .build()
+        try {
+            mgr.notify(REMINDER_NOTIFICATION_ID, notif)
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS not granted: tracking keeps running, nothing else to do.
+        }
     }
 
     private fun autoFinishAndSave() {
@@ -680,6 +767,15 @@ class WalkTrackingService : Service(), LocationListener, SensorEventListener {
                 setShowBadge(false)
             }
             mgr.createNotificationChannel(ch)
+            val reminder = NotificationChannel(
+                REMINDER_CHANNEL_ID,
+                "산책 종료 리마인더",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "수동 산책 중 15분간 움직임이 없으면 한 번 알려줍니다."
+                setShowBadge(true)
+            }
+            mgr.createNotificationChannel(reminder)
         }
     }
 
