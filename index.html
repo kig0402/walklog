@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.22" />
+  <link rel="stylesheet" href="styles.css?v=2.0.23" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -651,6 +651,11 @@
     </div>
   </div>
 
+  <!-- Left-edge swipe back indicator -->
+  <div id="edgeBackIndicator" class="edge-back-indicator" aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
@@ -660,6 +665,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="gpsFilter.js?v=1.0.2"></script>
-  <script src="app.js?v=2.0.54"></script>
+  <script src="app.js?v=2.0.55"></script>
 </body>
 </html>

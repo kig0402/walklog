@@ -2181,3 +2181,32 @@ body.map-fs-open {
   text-align: center;
   box-shadow: 0 8px 25px rgba(15, 23, 42, 0.25);
 }
+
+/* Left-edge swipe back indicator */
+.edge-back-indicator {
+  position: fixed;
+  left: 8px;
+  top: 50%;
+  z-index: 120;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(28, 30, 33, 0.82);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
+  opacity: 0;
+  transform: translate3d(0, -50%, 0) scale(0.85);
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.edge-back-indicator.visible {
+  opacity: 0.92;
+}
+[data-theme="dark"] .edge-back-indicator {
+  background: rgba(238, 242, 247, 0.9);
+  color: #0f141c;
+}

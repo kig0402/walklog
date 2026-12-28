@@ -4,6 +4,8 @@
   const STORAGE_KEY = 'walklog_data_v1';
   const SETTINGS_KEY = 'walklog_settings_v2';
   const STRIDE_METERS = 0.72;
+  // 화면 왼쪽 끝 이 영역에서 시작한 오른쪽 드래그는 '뒤로가기' 제스처로 처리한다
+  const BACK_EDGE_ZONE_PX = 32;
 
   const defaultSettings = {
     theme: 'system', // 'system' | 'light' | 'dark'
@@ -436,9 +438,9 @@
     const diffDays = Math.round((dt - parseDateKey(toDateKey(new Date()))) / 86400000);
     if (diffDays <= 0) {
       todayViewOffset = diffDays;
-      switchTab('today');
+      navigateTab('today');
     } else {
-      switchTab('calendar');
+      navigateTab('calendar');
     }
     if (!hasDayRecord(dateKey)) {
       showToast(`${dateKey} 산책 기록이 없습니다`);
@@ -569,6 +571,7 @@
 
     el.addEventListener('touchstart', (e) => {
       if (animating || e.touches.length !== 1) return;
+      if (e.touches[0].clientX <= BACK_EDGE_ZONE_PX) return; // 좌측 엣지 뒤로가기 제스처에 양보
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       startTs = Date.now();
@@ -1072,12 +1075,11 @@
 
   window.onNativeAutoStartWalk = function () {
     todayViewOffset = 0;
-    switchTab('today');
+    navigateTab('today');
     if (!liveWalk.active) {
       startLiveWalk();
     } else {
-      document.getElementById('liveWalkOverlay').classList.remove('hidden');
-      document.getElementById('liveFloatingPill').classList.add('hidden');
+      openLiveWalkLayer();
     }
   };
 
@@ -1167,8 +1169,9 @@
           liveWalk.active = false;
           liveWalk.paused = false;
           livePolyline = null;
-          document.getElementById('liveWalkOverlay')?.classList.add('hidden');
-          document.getElementById('liveFloatingPill')?.classList.add('hidden');
+          hideEl('liveWalkOverlay');
+          hideEl('liveFloatingPill');
+          closeLiveWalkLayers();
         }
       }
 
@@ -1265,6 +1268,7 @@
           }, 1000);
         }
         document.getElementById('liveFloatingPill').classList.remove('hidden');
+        syncLiveWalkGuard();
       }
       // Pre-buffer (0~10 min before auto-walk confirmation) or a stopped service is not a live walk yet.
       if (!liveWalk.active) return;
@@ -1444,7 +1448,8 @@
     pendingDeleteSessionId = sessionId;
     document.getElementById('deleteConfirmText').textContent =
       `"${s.title}" (${s.date}, ${(s.distanceKm || 0).toFixed(2)}km) 기록을 삭제할까요?`;
-    document.getElementById('deleteConfirmModal').classList.remove('hidden');
+    showEl('deleteConfirmModal');
+    layerOpen('deleteConfirm', () => hideEl('deleteConfirmModal'));
   }
 
   function executeDeleteSession() {
@@ -1471,12 +1476,12 @@
       saveStore();
       renderAll();
       if (!document.getElementById('dayPopoverBack').classList.contains('hidden')) {
-        openDayPopover(selectedDate);
+        renderDayPopover(selectedDate);
       }
       showToast('산책 기록을 삭제했습니다.');
     }
     pendingDeleteSessionId = null;
-    document.getElementById('deleteConfirmModal').classList.add('hidden');
+    closeModalById('deleteConfirmModal');
   }
 
   function bindSessionClicks(container) {
@@ -1500,9 +1505,11 @@
       row.addEventListener('click', () => {
         const s = store.sessions.find((x) => x.id === row.dataset.sessionId);
         if (s && s.route && s.route.length > 1) {
-          closeDayPopover();
+          const popoverWasOpen = !document.getElementById('dayPopoverBack').classList.contains('hidden');
+          hideEl('dayPopoverBack');
           selectedRouteId = s.id;
-          switchTab('map');
+          if (popoverWasOpen) layerHandoffToTab('dayPopover', 'map');
+          else navigateTab('map');
         } else if (s && s.consentRequired && isNative()) {
           window.WalkLogNative.requestExerciseRoute(s.id);
         }
@@ -2309,7 +2316,7 @@
           const s = store.sessions.find((x) => x.id === sid);
           if (s && s.route && s.route.length > 1) {
             selectedRouteId = s.id;
-            switchTab('map');
+            navigateTab('map');
             return;
           } else if (s && s.consentRequired && isNative()) {
             window.WalkLogNative.requestExerciseRoute(s.id);
@@ -2323,6 +2330,12 @@
   }
 
   function openDayPopover(key) {
+    renderDayPopover(key);
+    showEl('dayPopoverBack');
+    layerOpen('dayPopover', () => hideEl('dayPopoverBack'));
+  }
+
+  function renderDayPopover(key) {
     const rec = store.days[key] || { steps: 0, distanceKm: 0, durationMin: 0, memo: '' };
     const steps = Number(rec.steps || 0);
     const dist = rec.distanceKm ? Number(rec.distanceKm) : estimateDistanceKm(steps);
@@ -2357,11 +2370,11 @@
 
     // Disable "이 날 상세 보기" for future dates
     document.getElementById('btnDayPopOpenToday').classList.toggle('hidden', isFuture);
-    document.getElementById('dayPopoverBack').classList.remove('hidden');
   }
 
   function closeDayPopover() {
-    document.getElementById('dayPopoverBack').classList.add('hidden');
+    hideEl('dayPopoverBack');
+    layerClose('dayPopover');
   }
 
   // ---------------- Render: MAP & CURRENT LOCATION (Kakao Map + Leaflet Fallback) ----------------
@@ -2729,10 +2742,28 @@
     setTimeout(() => refreshMapLayout(false), 180);
   }
 
+  function openMapFullscreen() {
+    const card = document.getElementById('mapCard');
+    if (!card || card.classList.contains('map-fullscreen')) return;
+    setMapFullscreen(true);
+    layerOpen('mapFullscreen', () => setMapFullscreen(false));
+  }
+
+  function closeMapFullscreen() {
+    const card = document.getElementById('mapCard');
+    if (!card || !card.classList.contains('map-fullscreen')) {
+      if (layerTokens.mapFullscreen) layerClose('mapFullscreen');
+      return;
+    }
+    setMapFullscreen(false);
+    layerClose('mapFullscreen');
+  }
+
   function toggleMapFullscreen() {
     const card = document.getElementById('mapCard');
     if (!card) return;
-    setMapFullscreen(!card.classList.contains('map-fullscreen'));
+    if (card.classList.contains('map-fullscreen')) closeMapFullscreen();
+    else openMapFullscreen();
   }
 
   // ---------------- Stats Cumulative Walk Heatmap Popup (Daily / Weekly / Monthly) ----------------
@@ -3117,17 +3148,25 @@
     if (!overlay) return;
     overlay.classList.remove('hidden');
     document.body.classList.add('map-fs-open');
+    layerOpen('statMap', hideStatMapOverlayUI);
     renderStatHeatmap();
   }
 
-  function closeStatMapOverlay() {
+  function hideStatMapOverlayUI() {
     const overlay = document.getElementById('statMapOverlay');
-    if (!overlay || overlay.classList.contains('hidden')) return;
+    if (!overlay) return;
     overlay.classList.add('hidden');
     const mapCard = document.getElementById('mapCard');
     if (!mapCard || !mapCard.classList.contains('map-fullscreen')) {
       document.body.classList.remove('map-fs-open');
     }
+  }
+
+  function closeStatMapOverlay() {
+    const overlay = document.getElementById('statMapOverlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    hideStatMapOverlayUI();
+    layerClose('statMap');
   }
 
   function stepStatMap(delta) {
@@ -3149,6 +3188,21 @@
   }
 
   // ---------------- Live GPS Walk Tracker ----------------
+  function minimizeLiveWalkOverlay() {
+    hideEl('liveWalkOverlay');
+    if (liveWalk.active) showEl('liveFloatingPill');
+  }
+
+  function openLiveWalkLayer() {
+    showEl('liveWalkOverlay');
+    hideEl('liveFloatingPill');
+    layerOpen('liveWalk', minimizeLiveWalkOverlay);
+  }
+
+  function closeLiveWalkLayers() {
+    closeLayersBatched(['liveWalk', 'liveGuard']);
+  }
+
   function startLiveWalk() {
     liveWalk = {
       active: true,
@@ -3164,7 +3218,8 @@
     };
 
     document.getElementById('liveWalkOverlay').classList.remove('hidden');
-    document.getElementById('liveFloatingPill').classList.add('hidden');
+    hideEl('liveFloatingPill');
+    layerOpen('liveWalk', minimizeLiveWalkOverlay);
     document.getElementById('btnPauseLive').textContent = '일시정지';
     document.getElementById('liveGpsStatus').textContent = 'GPS 위치 수신 중...';
     updateLiveUI();
@@ -3314,8 +3369,9 @@
     deduplicateOverlappingSessions();
     saveStore();
 
-    document.getElementById('liveWalkOverlay').classList.add('hidden');
-    document.getElementById('liveFloatingPill').classList.add('hidden');
+    hideEl('liveWalkOverlay');
+    hideEl('liveFloatingPill');
+    closeLiveWalkLayers();
     showToast(`산책 기록 저장 완료! (${distKm} km, ${formatNumber(steps)}보)`);
     todayViewOffset = 0;
     renderAll();
@@ -3455,9 +3511,9 @@
           if (!matched.durationMin || matched.durationMin <= 0) matched.durationMin = gpxDurMin;
           saveStore();
           selectedRouteId = matched.id;
-          document.getElementById('settingsModal').classList.add('hidden');
+          hideEl('settingsModal');
           renderAll();
-          switchTab('map');
+          layerHandoffToTab('settings', 'map');
           showToast(`기존 산책 기록(${matched.title})에 GPX 경로를 합쳤습니다!`);
           return;
         }
@@ -3478,9 +3534,9 @@
         store.sessions.sort((a, b) => (b.startTime || b.date || '').localeCompare(a.startTime || a.date || ''));
         saveStore();
         selectedRouteId = id;
-        document.getElementById('settingsModal').classList.add('hidden');
+        hideEl('settingsModal');
         renderAll();
-        switchTab('map');
+        layerHandoffToTab('settings', 'map');
         showToast(`새 GPX 경로(${gpxDistKm.toFixed(2)}km)를 추가했습니다!`);
       } catch {
         showToast('GPX 파싱 오류');
@@ -3490,8 +3546,389 @@
   }
 
   // ---------------- Navigation & Modals ----------------
+  // 뒤로가기(안드로이드 시스템 뒤로가기/좌측 엣지 스와이프 → WebView goBack() → popstate, 및 페이지 내 엣지 스와이프)는
+  // 브라우저 히스토리 스택과 1:1로 동기화된 레이어를 최상단부터 하나씩 닫는다.
+  // 우선순위: 열린 모달·시트·오버레이 → 하위 화면(전체화면 지도 등) → 이전 탭 → (산책 중이면 종료 보호) → 앱 종료.
+  const BACK_STATE_KEY = '__walklogBack';
+  let lastPopDuringEdgeGestureAt = 0;
+  let edgeGestureActive = false;
+
+  const backNav = (() => {
+    const stack = []; // [{ token, onBack }]
+    const sid = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const FALLBACK_MS = 400;
+    let seq = 0;
+    let listening = false;
+    let normalized = false;
+    let pendingTargetLength = null;
+    let pendingTimer = null;
+    const pendingPops = new Set();
+    let popTimer = null;
+    const settleCallbacks = [];
+
+    const stateInfo = (state) => (state && state[BACK_STATE_KEY]) || null;
+
+    function writeState(kind, depth) {
+      const state = { [BACK_STATE_KEY]: { sid, depth } };
+      try {
+        if (kind === 'push') window.history.pushState(state, '');
+        else window.history.replaceState(state, '');
+      } catch {}
+    }
+
+    function clearPendingTimer() {
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+    }
+
+    function reconcile(targetDepth) {
+      pendingTargetLength = null;
+      const bounded = Math.max(0, Math.floor(targetDepth) || 0);
+      while (stack.length > bounded) {
+        const layer = stack.pop();
+        try { layer.onBack(); } catch (err) { console.error(err); }
+      }
+      if (settleCallbacks.length > 0) {
+        const callbacks = settleCallbacks.splice(0);
+        callbacks.forEach((cb) => { try { cb(); } catch (err) { console.error(err); } });
+      }
+      if (pendingPops.size > 0) schedulePopFlush();
+      if (typeof onBackNavSettled === 'function') {
+        try { onBackNavSettled(); } catch (err) { console.error(err); }
+      }
+    }
+
+    function goToLength(targetLength) {
+      const delta = stack.length - targetLength;
+      if (delta <= 0) return;
+      pendingTargetLength = targetLength;
+      clearPendingTimer();
+      pendingTimer = window.setTimeout(() => {
+        pendingTimer = null;
+        if (pendingTargetLength === targetLength) {
+          reconcile(targetLength);
+        }
+      }, FALLBACK_MS);
+      try {
+        window.history.go(-delta);
+      } catch {
+        clearPendingTimer();
+        pendingTargetLength = null;
+        reconcile(targetLength);
+      }
+    }
+
+    function schedulePopFlush() {
+      if (popTimer !== null) return;
+      popTimer = window.setTimeout(() => {
+        popTimer = null;
+        flushPops();
+      }, 0);
+    }
+
+    function flushPops() {
+      if (pendingTargetLength !== null) {
+        schedulePopFlush();
+        return;
+      }
+      if (pendingPops.size === 0) return;
+      let minIndex = Infinity;
+      pendingPops.forEach((token) => {
+        const idx = stack.findIndex((layer) => layer.token === token);
+        if (idx >= 0 && idx < minIndex) minIndex = idx;
+      });
+      pendingPops.clear();
+      if (minIndex === Infinity) return;
+      if (minIndex >= stack.length) return;
+      goToLength(minIndex);
+    }
+
+    function onPopState(event) {
+      // 시스템 뒤로가기 제스처가 페이지 엣지 제스처 도중에 먼저 처리된 경우를 기록 (중복 실행 방지)
+      if (edgeGestureActive) lastPopDuringEdgeGestureAt = Date.now();
+      const info = stateInfo(event.state);
+      let targetDepth = 0;
+      if (info && info.sid === sid && typeof info.depth === 'number') {
+        targetDepth = Math.max(0, Math.floor(info.depth));
+      }
+      clearPendingTimer();
+      pendingTargetLength = null;
+      if (targetDepth > stack.length) {
+        try { window.history.go(stack.length - targetDepth); } catch {}
+        return;
+      }
+      reconcile(targetDepth);
+    }
+
+    function start() {
+      if (listening) return;
+      listening = true;
+      window.addEventListener('popstate', onPopState);
+      if (!normalized) {
+        normalized = true;
+        const info = stateInfo(window.history.state);
+        if (info && typeof info.depth === 'number' && info.depth > 0) {
+          // 레이어가 열린 상태에서 새로고침된 경우: 기본 엔트리로 되돌려 다음 뒤로가기가 깔끔히 이어지게 한다
+          try { window.history.go(-info.depth); } catch {}
+          return;
+        }
+      }
+      if (!stateInfo(window.history.state)) writeState('replace', 0);
+    }
+
+    return {
+      start,
+      size: () => stack.length,
+      tokens: () => stack.map((layer) => layer.token),
+      has: (token) => stack.some((layer) => layer.token === token),
+      isTop: (token) => stack.length > 0 && stack[stack.length - 1].token === token,
+      nextToken: (prefix = 'layer') => `${prefix}:${++seq}`,
+      pushLayer(token, onBack) {
+        stack.push({ token, onBack });
+        writeState('push', stack.length);
+      },
+      replaceTop(token, onBack) {
+        if (stack.length === 0) {
+          stack.push({ token, onBack });
+          writeState('push', stack.length);
+          return;
+        }
+        stack[stack.length - 1] = { token, onBack };
+        writeState('replace', stack.length);
+      },
+      closeLayer(token) {
+        const idx = stack.findIndex((layer) => layer.token === token);
+        if (idx < 0) return false;
+        goToLength(idx);
+        return true;
+      },
+      requestPop(token) {
+        if (!stack.some((layer) => layer.token === token)) return;
+        pendingPops.add(token);
+        if (popTimer !== null) return;
+        schedulePopFlush();
+      }
+    };
+  })();
+
+  // 현재 열려 있는 UI 레이어의 히스토리 토큰 (key → token)
+  const layerTokens = {};
+
+  const MODAL_TOKENS = {
+    manualModal: 'manual',
+    settingsModal: 'settings',
+    deleteConfirmModal: 'deleteConfirm',
+    backupModal: 'backup',
+    fbAccountModal: 'fbAccount'
+  };
+
+  function showEl(id) {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove('hidden');
+  }
+
+  function hideEl(id) {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  }
+
+  function layerOpen(key, onBack, opts = {}) {
+    if (layerTokens[key]) return;
+    const token = backNav.nextToken(key);
+    const wrapped = () => {
+      if (layerTokens[key] === token) delete layerTokens[key];
+      onBack();
+    };
+    layerTokens[key] = token;
+    if (opts.replaceTop && backNav.size() > 0) backNav.replaceTop(token, wrapped);
+    else backNav.pushLayer(token, wrapped);
+  }
+
+  function layerClose(key) {
+    const token = layerTokens[key];
+    if (!token) return;
+    delete layerTokens[key];
+    backNav.closeLayer(token);
+  }
+
+  // UI에서 레이어를 닫고 같은 히스토리 엔트리를 새 레이어로 교체 (뒤로가기 시 이전 모달이 되살아나지 않음)
+  function layerHandoff(oldKey, newKey, onBack) {
+    const oldToken = layerTokens[oldKey];
+    delete layerTokens[oldKey];
+    if (layerTokens[newKey]) return;
+    const token = backNav.nextToken(newKey);
+    const wrapped = () => {
+      if (layerTokens[newKey] === token) delete layerTokens[newKey];
+      onBack();
+    };
+    layerTokens[newKey] = token;
+    if (oldToken && backNav.isTop(oldToken)) backNav.replaceTop(token, wrapped);
+    else backNav.pushLayer(token, wrapped);
+  }
+
+  function closeLayersBatched(keys) {
+    keys.forEach((key) => {
+      const token = layerTokens[key];
+      if (!token) return;
+      delete layerTokens[key];
+      backNav.requestPop(token);
+    });
+  }
+
+  function closeModalById(id) {
+    hideEl(id);
+    const key = MODAL_TOKENS[id];
+    if (key) layerClose(key);
+  }
+
+  // 탭 이동: 뒤로가기로 이전 탭 복귀
+  function navigateTab(tabName) {
+    if (tabName === currentTab) {
+      switchTab(tabName);
+      return;
+    }
+    const prevTab = currentTab;
+    switchTab(tabName);
+    backNav.pushLayer(backNav.nextToken('tab'), () => switchTab(prevTab));
+  }
+
+  // 열려 있는 레이어를 닫으면서 탭으로 전환: 레이어 히스토리 엔트리를 탭 엔트리로 재사용
+  function layerHandoffToTab(oldKey, tabName) {
+    const oldToken = layerTokens[oldKey];
+    delete layerTokens[oldKey];
+    const prevTab = currentTab;
+    switchTab(tabName);
+    if (oldToken && backNav.has(oldToken)) {
+      if (tabName === prevTab) {
+        backNav.closeLayer(oldToken);
+        return;
+      }
+      backNav.replaceTop(backNav.nextToken('tab'), () => switchTab(prevTab));
+      return;
+    }
+    if (tabName !== prevTab) {
+      backNav.pushLayer(backNav.nextToken('tab'), () => switchTab(prevTab));
+    }
+  }
+
+  // 산책 기록 중 기본 화면에서 실수로 앱이 종료되지 않도록 1회 안내 가드
+  let liveGuardTimer = null;
+  let liveGuardCooldownUntil = 0;
+
+  function syncLiveWalkGuard() {
+    if (!liveWalk.active) {
+      if (layerTokens.liveGuard) closeLayersBatched(['liveGuard']);
+      return;
+    }
+    if (layerTokens.liveGuard) return;
+    if (backNav.size() > 0) return;
+    if (Date.now() < liveGuardCooldownUntil) return;
+    layerOpen('liveGuard', () => {
+      if (!liveWalk.active) return;
+      liveGuardCooldownUntil = Date.now() + 2000;
+      showToast('산책 기록 중이에요. 한 번 더 뒤로가면 앱을 나갑니다.');
+      if (liveGuardTimer === null) {
+        liveGuardTimer = window.setTimeout(() => {
+          liveGuardTimer = null;
+          syncLiveWalkGuard();
+        }, 2000);
+      }
+    });
+  }
+
+  function onBackNavSettled() {
+    syncLiveWalkGuard();
+  }
+
+  // ---------------- 좌측 엣지 스와이프 뒤로가기 (페이지 내 제스처) ----------------
+  function triggerInPageBack() {
+    if (Date.now() - lastPopDuringEdgeGestureAt < 400) return; // 시스템 뒤로가기 제스처와 중복 실행 방지
+    if (backNav.size() <= 0) return; // 기본 화면에서는 앱 종료(네이티브 기본 동작)에 맡긴다
+    try { window.history.back(); } catch {}
+  }
+
+  function attachEdgeBackGesture() {
+    const EDGE_ZONE = BACK_EDGE_ZONE_PX;
+    const DRAG_TRIGGER = 64;
+    const FLICK_TRIGGER = 28;
+    const indicator = document.getElementById('edgeBackIndicator');
+    let tracking = false;
+    let locked = false;
+    let startX = 0, startY = 0, startTs = 0, lastDx = 0;
+
+    const resetIndicator = () => {
+      if (!indicator) return;
+      indicator.classList.remove('visible');
+      indicator.style.transform = '';
+    };
+
+    const updateIndicator = (dx) => {
+      if (!indicator) return;
+      indicator.classList.add('visible');
+      const progress = Math.min(1, Math.max(0, dx / DRAG_TRIGGER));
+      indicator.style.transform = `translate3d(${Math.min(dx * 0.5, 28).toFixed(1)}px, -50%, 0) scale(${(0.85 + progress * 0.15).toFixed(3)})`;
+    };
+
+    document.addEventListener('touchstart', (e) => {
+      tracking = false;
+      locked = false;
+      lastDx = 0;
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (t.clientX > EDGE_ZONE) return;
+      const target = e.target;
+      if (target && target.closest && target.closest('input, textarea, [contenteditable="true"]')) return;
+      tracking = true;
+      edgeGestureActive = true;
+      startX = t.clientX;
+      startY = t.clientY;
+      startTs = Date.now();
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+      if (!tracking || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      if (!locked) {
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        if (dx > 0 && dx >= Math.abs(dy) * 1.2) {
+          locked = true;
+        } else {
+          tracking = false;
+          edgeGestureActive = false;
+          resetIndicator();
+          return;
+        }
+      }
+      lastDx = dx;
+      updateIndicator(dx);
+    }, { passive: true });
+
+    const finish = (cancelled) => {
+      const wasLocked = locked;
+      const dx = lastDx;
+      const dt = Math.max(1, Date.now() - startTs);
+      tracking = false;
+      locked = false;
+      edgeGestureActive = false;
+      lastDx = 0;
+      resetIndicator();
+      if (cancelled || !wasLocked) return;
+      const velocity = dx / dt;
+      if (dx >= DRAG_TRIGGER || (dx >= FLICK_TRIGGER && velocity >= 0.35)) {
+        triggerInPageBack();
+      }
+    };
+
+    document.addEventListener('touchend', () => finish(false), { passive: true });
+    document.addEventListener('touchcancel', () => finish(true), { passive: true });
+  }
+
   function switchTab(tabName) {
-    if (tabName !== 'map') setMapFullscreen(false);
+    if (tabName !== 'map') closeMapFullscreen();
     closeStatMapOverlay();
     currentTab = tabName;
     document.body.setAttribute('data-view', tabName);
@@ -3506,7 +3943,7 @@
     if (tabName === 'today') renderToday();
   }
 
-  function openManualModal(dateKey) {
+  function openManualModal(dateKey, opts = {}) {
     const key = dateKey || getOffsetDateKey(todayViewOffset);
     const rec = store.days[key] || {};
     document.getElementById('inputDate').value = key;
@@ -3514,7 +3951,10 @@
     document.getElementById('inputDistance').value = rec.distanceKm || '';
     document.getElementById('inputDuration').value = rec.durationMin || '';
     document.getElementById('inputMemo').value = rec.memo || '';
-    document.getElementById('manualModal').classList.remove('hidden');
+    showEl('manualModal');
+    const onBack = () => hideEl('manualModal');
+    if (opts.handoffFrom) layerHandoff(opts.handoffFrom, 'manual', onBack);
+    else layerOpen('manual', onBack);
   }
 
   function escapeHtml(str) {
@@ -3571,7 +4011,7 @@
           selectedRouteId = null;
           clearMapRouteOverlays();
         }
-        switchTab(target);
+        navigateTab(target);
       });
     });
 
@@ -3602,7 +4042,8 @@
       document.getElementById('setX').value = settings.xSteps;
       renderHealthConnectSettingsStatus();
       renderAutoWalkSettingsStatus();
-      document.getElementById('settingsModal').classList.remove('hidden');
+      showEl('settingsModal');
+      layerOpen('settings', () => hideEl('settingsModal'));
     });
 
     const btnToggleAutoWalk = document.getElementById('btnToggleAutoWalk');
@@ -3648,7 +4089,7 @@
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.getElementById(btn.dataset.close).classList.add('hidden');
+        closeModalById(btn.dataset.close);
       });
     });
 
@@ -3674,7 +4115,7 @@
       { canSwipeLeft: () => todayViewOffset < 0, canSwipeRight: () => true }
     );
 
-    document.getElementById('btnGoCalendar').addEventListener('click', () => switchTab('calendar'));
+    document.getElementById('btnGoCalendar').addEventListener('click', () => navigateTab('calendar'));
     document.getElementById('btnManualAdd').addEventListener('click', () => openManualModal(getOffsetDateKey(todayViewOffset)));
 
     document.getElementById('manualForm').addEventListener('submit', (e) => {
@@ -3695,7 +4136,7 @@
         source: 'manual'
       };
       saveStore();
-      document.getElementById('manualModal').classList.add('hidden');
+      closeModalById('manualModal');
       renderAll();
       showToast('산책 기록이 저장되었습니다.');
     });
@@ -3763,17 +4204,19 @@
       if (e.target.id === 'dayPopoverBack') closeDayPopover();
     });
     document.getElementById('btnDayPopEdit').addEventListener('click', () => {
-      closeDayPopover();
-      openManualModal(selectedDate);
+      hideEl('dayPopoverBack');
+      openManualModal(selectedDate, { handoffFrom: 'dayPopover' });
     });
     document.getElementById('btnDayPopOpenToday').addEventListener('click', () => {
-      closeDayPopover();
       const todayMidnight = parseDateKey(toDateKey(new Date()));
       const targetMidnight = parseDateKey(selectedDate);
       const diffDays = Math.round((targetMidnight - todayMidnight) / 86400000);
+      hideEl('dayPopoverBack');
       if (diffDays <= 0) {
         todayViewOffset = diffDays;
-        switchTab('today');
+        layerHandoffToTab('dayPopover', 'today');
+      } else {
+        layerClose('dayPopover');
       }
     });
 
@@ -3809,10 +4252,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         closeStatMapOverlay();
-        const card = document.getElementById('mapCard');
-        if (card && card.classList.contains('map-fullscreen')) {
-          setMapFullscreen(false);
-        }
+        closeMapFullscreen();
       }
     });
 
@@ -3852,13 +4292,12 @@
     });
     document.getElementById('btnStopLive').addEventListener('click', stopAndSaveLiveWalk);
     document.getElementById('btnMinimizeLive').addEventListener('click', () => {
-      document.getElementById('liveWalkOverlay').classList.add('hidden');
-      document.getElementById('liveFloatingPill').classList.remove('hidden');
-      switchTab('map');
+      hideEl('liveWalkOverlay');
+      showEl('liveFloatingPill');
+      layerHandoffToTab('liveWalk', 'map');
     });
     document.getElementById('liveFloatingPill').addEventListener('click', () => {
-      document.getElementById('liveWalkOverlay').classList.remove('hidden');
-      document.getElementById('liveFloatingPill').classList.add('hidden');
+      openLiveWalkLayer();
     });
 
     // GPX import (now cleanly inside Settings)
@@ -3984,12 +4423,16 @@
           return;
         } catch {}
       }
-      document.getElementById('settingsModal').classList.add('hidden');
+      const settingsWasOpen = !document.getElementById('settingsModal').classList.contains('hidden');
+      hideEl('settingsModal');
       const sumEl = document.getElementById('backupSummaryText');
       if (sumEl) sumEl.textContent = `총 ${dayCount}일 기록 · ${sessCount}개 산책 경로 (${Math.round(jsonText.length / 1024) || 1}KB)`;
       const ta = document.getElementById('backupJsonText');
       if (ta) ta.value = jsonText;
-      document.getElementById('backupModal').classList.remove('hidden');
+      showEl('backupModal');
+      const backupOnBack = () => hideEl('backupModal');
+      if (settingsWasOpen) layerHandoff('settings', 'backup', backupOnBack);
+      else layerOpen('backup', backupOnBack);
       copyTextFallback(jsonText).then((copied) => {
         showToast(copied ? '백업 데이터를 클립보드에 복사했습니다!' : '아래 [클립보드 전체 복사] 버튼을 눌러주세요.');
       });
@@ -4027,7 +4470,7 @@
         try {
           const parsed = JSON.parse(raw);
           applyImportedBackup(parsed);
-          document.getElementById('backupModal').classList.add('hidden');
+          closeModalById('backupModal');
         } catch {
           showToast('올바른 백업 JSON 형식이 아닙니다.');
         }
@@ -4059,11 +4502,15 @@
 
     // Firebase Cloud Auto-Sync Modal & Controls
     const openFbModal = () => {
-      document.getElementById('settingsModal').classList.add('hidden');
+      const settingsWasOpen = !document.getElementById('settingsModal').classList.contains('hidden');
+      hideEl('settingsModal');
       const errEl = document.getElementById('fbAuthError');
       if (errEl) errEl.textContent = '';
       updateFirebaseUI();
-      document.getElementById('fbAccountModal').classList.remove('hidden');
+      showEl('fbAccountModal');
+      const fbOnBack = () => hideEl('fbAccountModal');
+      if (settingsWasOpen) layerHandoff('settings', 'fbAccount', fbOnBack);
+      else layerOpen('fbAccount', fbOnBack);
     };
     const btnFbHeader = document.getElementById('btnFirebaseAccount');
     if (btnFbHeader) btnFbHeader.addEventListener('click', openFbModal);
@@ -4084,7 +4531,7 @@
         errEl.textContent = '로그인 중...';
         try {
           await fbAuth.signInWithEmailAndPassword(email, pw);
-          document.getElementById('fbAccountModal').classList.add('hidden');
+          closeModalById('fbAccountModal');
           showToast('Firebase 로그인 완료! 클라우드 자동동기화를 시작합니다.');
         } catch (err) {
           errEl.textContent = firebaseErrorMsg(err);
@@ -4109,7 +4556,7 @@
         errEl.textContent = '계정 생성 중...';
         try {
           await fbAuth.createUserWithEmailAndPassword(email, pw);
-          document.getElementById('fbAccountModal').classList.add('hidden');
+          closeModalById('fbAccountModal');
           showToast('Firebase 계정을 만들고 자동동기화를 시작했습니다!');
         } catch (err) {
           errEl.textContent = firebaseErrorMsg(err);
@@ -4138,7 +4585,7 @@
         if (!fbAuth) return;
         try {
           await fbAuth.signOut();
-          document.getElementById('fbAccountModal').classList.add('hidden');
+          closeModalById('fbAccountModal');
           showToast('Firebase 로그아웃했습니다.');
         } catch (err) {
           showToast(firebaseErrorMsg(err));
@@ -4767,6 +5214,8 @@
     deduplicateOverlappingSessions();
     initStaticBadgeIcons();
     bindEvents();
+    backNav.start();
+    attachEdgeBackGesture();
     if (!isNative() && Object.keys(store.days).length === 0 && !settings.demoLoaded) {
       loadDemoData();
     }
