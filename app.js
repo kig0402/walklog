@@ -73,6 +73,14 @@
     steps: 0
   };
 
+  // 실시간 산책 이중 종료(카운터 재등장) 방지 가드:
+  // 네이티브 stopLiveTracking()은 ACTION_STOP 처리 직전에 active:true 스냅샷을 비동기로 한 번 더 보내온다.
+  // 방금 종료한 세션의 startTime과 종료 요청 시각을 기억해 이 지연 스냅샷을 새 산책으로 오인하지 않는다.
+  const STOP_SNAPSHOT_COOLDOWN_MS = 10000;
+  const STOP_SNAPSHOT_SAME_START_TOLERANCE_MS = 5000; // JS Date.now()와 네이티브 startTimeMs 사이의 수 ms 오차 허용
+  let lastStoppedSessionStartMs = null;
+  let lastStopRequestedAtMs = 0;
+
   const isNative = () => typeof window.WalkLogNative !== 'undefined';
   // 외부 Android WebView(예: 라이프 스탬프 인앱 브라우저)도 시스템 바 인셋을 자체적으로 그리므로
   // env(safe-area-inset-*)를 한 번 더 적용하지 않는다. iOS WKWebView는 Android가 아니므로 제외된다.
@@ -1249,12 +1257,37 @@
     renderAutoWalkSettingsStatus();
   };
 
+  // 종료 직후 뒤늦게 도착한 '종료 전 스냅샷'인지 판별 (새 자동 산책과 구분)
+  function isStaleStoppedTrackingSnapshot(snap) {
+    if (!snap || !snap.active) return false;
+    const snapStart = Number(snap.startTime) || 0;
+    const stoppedStart = Number(lastStoppedSessionStartMs) || 0;
+    // 1) 방금 종료한 세션과 사실상 같은 시작 시각이면 잔여 스냅샷 (종료 후에도 네이티브는 같은 startTime을 유지한다)
+    if (stoppedStart > 0 && snapStart > 0 && Math.abs(snapStart - stoppedStart) <= STOP_SNAPSHOT_SAME_START_TOLERANCE_MS) {
+      return true;
+    }
+    // 2) 종료 요청 후 10초 쿨다운 안의 스냅샷은 startTime이 직전 세션보다 '명확히 더 큰' 새 세션일 때만 통과시킨다
+    if (lastStopRequestedAtMs > 0 && (Date.now() - lastStopRequestedAtMs) < STOP_SNAPSHOT_COOLDOWN_MS) {
+      if (snapStart > 0 && stoppedStart > 0 && snapStart > stoppedStart + STOP_SNAPSHOT_SAME_START_TOLERANCE_MS) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
   window.onNativeTrackingSnapshot = function (payload) {
     try {
       const snap = typeof payload === 'string' ? JSON.parse(payload) : payload;
       if (!snap) return;
+      // 서비스가 멈춘 스냅샷을 받으면 종료 쿨다운은 정리(같은 세션 startTime 기억은 뒤늦은 중복 스냅샷 방지를 위해 유지)
+      if (snap.active === false) lastStopRequestedAtMs = 0;
       // If background Auto-Walk started tracking while app was closed, attach live UI pill automatically!
       if (snap.active && !liveWalk.active) {
+        // 방금 종료한 세션의 지연 스냅샷이면 무시 — 카운터(liveFloatingPill) 재등장·중복 세션을 막는다
+        if (isStaleStoppedTrackingSnapshot(snap)) return;
+        lastStoppedSessionStartMs = null;
+        lastStopRequestedAtMs = 0;
         liveWalk.active = true;
         liveWalk.paused = !!snap.paused;
         liveWalk.startTime = snap.startTime || Date.now();
@@ -3204,6 +3237,9 @@
   }
 
   function startLiveWalk() {
+    // 새 수동 산책 시작: 직전 종료 세션 가드를 초기화해 정상 재시작을 막지 않는다
+    lastStoppedSessionStartMs = null;
+    lastStopRequestedAtMs = 0;
     liveWalk = {
       active: true,
       paused: false,
@@ -3327,7 +3363,14 @@
       } catch {}
     }
     clearInterval(liveWalk.timerId);
+    liveWalk.timerId = null; // 종료 후 새 자동 산책이 다시 붙을 때 타이머가 정상 재가동되도록 정리
     if (liveWalk.geoWatchId != null) navigator.geolocation.clearWatch(liveWalk.geoWatchId);
+
+    // stopLiveTracking() 호출 직전에 종료 세션의 startTime과 요청 시각을 기록해,
+    // 네이티브가 ACTION_STOP 직전에 비동기로 다시 보내는 active:true 스냅샷을 잔여 스냅샷으로 걸러낸다.
+    lastStoppedSessionStartMs = liveWalk.startTime || null;
+    lastStopRequestedAtMs = Date.now();
+
     if (isNative() && window.WalkLogNative.stopLiveTracking) {
       try { window.WalkLogNative.stopLiveTracking(); } catch {}
     }
