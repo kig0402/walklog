@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -192,6 +193,68 @@ class MainActivity : AppCompatActivity() {
                 val msg = e.message ?: "파일 저장 실패"
                 evalJs("window.onBackupExportResult && window.onBackupExportResult(false, ${JSONObject.quote(msg)});")
             }
+        }
+    }
+
+    /* ---------- 매월 1일 자동 백업 (v1.1.11 / versionCode 30): Download/WalkLog/ 고정 파일명 덮어쓰기 ----------
+       · 웹이 saveBackupOverwrite(folder, fileName, jsonContent) 를 1회 호출
+       · Android 10+ (API 29+): MediaStore.Downloads 에서 같은 RELATIVE_PATH·DISPLAY_NAME 기존 사본을 삭제한 뒤
+         IS_PENDING 으로 새로 생성해 항상 최신 1벌만 남긴다 ("(1)", "(2)" 사본 없음)
+       · Android 9 이하: 공용 Downloads/WalkLog 직접 덮어쓰기(권한 없으면 앱 전용 폴더 폴백) */
+    private fun sanitizeBackupFolder(folder: String, fallback: String): String {
+        val cleaned = folder.trim().replace(Regex("[^A-Za-z0-9_-]"), "")
+        return cleaned.ifBlank { fallback }
+    }
+
+    private fun sanitizeBackupFileName(fileName: String, fallback: String): String {
+        val cleaned = fileName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return cleaned.ifBlank { fallback }
+    }
+
+    private fun saveBackupOverwriteToDownloads(folder: String, fileName: String, content: String): Boolean {
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relPath = Environment.DIRECTORY_DOWNLOADS + "/" + folder + "/"
+                // 1) 같은 이름의 기존 항목 제거 → 덮어쓰기 (사본이 쌓이지 않음)
+                try {
+                    val sel = MediaStore.Downloads.RELATIVE_PATH + " = ? AND " + MediaStore.Downloads.DISPLAY_NAME + " = ?"
+                    contentResolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel, arrayOf(relPath, fileName))
+                } catch (_: Exception) {}
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+                val ok = try {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                        true
+                    } ?: false
+                } catch (_: Exception) { false }
+                if (ok) {
+                    val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                    try { contentResolver.update(uri, done, null, null) } catch (_: Exception) {}
+                } else {
+                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+                }
+                ok
+            } else {
+                val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                @Suppress("DEPRECATION")
+                val baseDir = if (granted) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    else (getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir)
+                val dir = File(baseDir, folder)
+                if (!dir.exists()) dir.mkdirs()
+                val dest = File(dir, fileName)
+                dest.outputStream().use { out -> out.write(bytes) }
+                true
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -958,6 +1021,18 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun exportBackupJson(filename: String, content: String) {
             saveBackupToDownloads(filename, content)
+        }
+
+        /**
+         * 매월 1일 자동 백업 / [지금 JSON 덮어쓰기 백업] 용 — Download/WalkLog/walklog-latest-backup.json
+         * 고정 파일명으로 기존 사본을 지우고 새로 써서 항상 최신 1벌만 유지한다. (v1.1.11+)
+         * @return true 저장 성공, false 실패
+         */
+        @JavascriptInterface
+        fun saveBackupOverwrite(folder: String, fileName: String, jsonContent: String): Boolean {
+            val safeFolder = sanitizeBackupFolder(folder, "WalkLog")
+            val safeName = sanitizeBackupFileName(fileName, "walklog-latest-backup.json")
+            return saveBackupOverwriteToDownloads(safeFolder, safeName, jsonContent)
         }
 
         @JavascriptInterface
