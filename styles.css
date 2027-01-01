@@ -2210,3 +2210,56 @@ body.map-fs-open {
   background: rgba(238, 242, 247, 0.9);
   color: #0f141c;
 }
+
+/* 매월 1일 자동 백업 토글 (v2.0.57) */
+.auto-backup-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.backup-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 26px;
+  flex: 0 0 auto;
+}
+.backup-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.backup-slider {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background: #cfd5dd;
+  border-radius: 999px;
+  transition: background 0.18s ease;
+}
+.backup-slider:before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform 0.18s ease;
+}
+.backup-switch input:checked + .backup-slider {
+  background: var(--blue);
+}
+.backup-switch input:checked + .backup-slider:before {
+  transform: translateX(18px);
+}
+[data-theme="dark"] .backup-slider {
+  background: #3a4658;
+}

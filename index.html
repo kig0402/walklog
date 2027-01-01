@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=2.0.23" />
+  <link rel="stylesheet" href="styles.css?v=2.0.24" />
 </head>
 <body data-view="today">
   <div id="app" class="app-shell">
@@ -531,6 +531,22 @@
           </div>
           <p class="hint-text">※ GPX는 삼성 헬스·가민 등에서 내보낸 GPS 경로 파일(.gpx)을 지도에 합치는 기능입니다.</p>
         </div>
+
+        <div class="settings-section" id="autoBackupSection">
+          <h4>🗓️ 매월 1일 자동 백업</h4>
+          <div class="auto-backup-toggle-row">
+            <span>매월 1일 자동 백업 (Download/WalkLog 덮어쓰기)</span>
+            <label class="backup-switch" aria-label="매월 1일 자동 백업 켜기/끄기">
+              <input type="checkbox" id="chkAutoBackupMonthly" checked />
+              <span class="backup-slider"></span>
+            </label>
+          </div>
+          <div class="settings-btn-grid">
+            <button id="btnBackupOverwriteNow" class="btn-blue btn-sm btn-span-full" type="button">지금 JSON 덮어쓰기 백업</button>
+          </div>
+          <p class="hint-text" style="margin:0 0 6px;">매달 1일 이후 첫 실행 때 최신 기록을 <strong>Download/WalkLog/walklog-latest-backup.json</strong>에 항상 1벌로 덮어써요. 실제 산책 기록이 없으면 백업하지 않아요.</p>
+          <p id="autoBackupLastInfo" class="hint-text" style="margin:0;">최근 자동 백업 기록이 아직 없어요.</p>
+        </div>
       </div>
     </div>
   </div>
@@ -665,6 +681,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="gpsFilter.js?v=1.0.2"></script>
-  <script src="app.js?v=2.0.56"></script>
+  <script src="app.js?v=2.0.57"></script>
 </body>
 </html>

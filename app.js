@@ -115,6 +115,170 @@
     }
   }
 
+  function buildBackupPayload() {
+    return JSON.stringify({ settings, store }, null, 2);
+  }
+
+  /* ---------- 매월 1일 자동 백업 (Download/WalkLog/walklog-latest-backup.json 덮어쓰기) ----------
+     · Asia/Seoul 기준 YYYY-MM 이 localStorage 의 walklog_lastAutoBackupMonth 와 다를 때
+       앱 실행 · 포그라운드 복귀 · 데이터 로드 완료 시 조용히 1회 자동 백업(월 1회)
+     · 실제 산책 기록이 1건 이상 있을 때만 실행 (빈 데이터로 덮어쓰기 방지)
+     · 성공 시에만 lastAutoBackupMonth = YYYY-MM 저장 + 은은한 완료 토스트
+     · 네이티브 브리지(window.WalkLogNative.saveBackupOverwrite)가 없으면 수동 버튼은 일반 다운로드로 폴백 */
+  const AUTO_BACKUP_FOLDER = 'WalkLog';
+  const AUTO_BACKUP_FILE = 'walklog-latest-backup.json';
+  const AUTO_BACKUP_PATH = `Download/${AUTO_BACKUP_FOLDER}/${AUTO_BACKUP_FILE}`;
+  const AUTO_BACKUP_MONTH_KEY = 'walklog_lastAutoBackupMonth';
+  const AUTO_BACKUP_ON_KEY = 'walklog_autoBackupMonthly';
+  const AUTO_BACKUP_INFO_KEY = 'walklog_lastAutoBackupInfo';
+  let autoBackupRunning = false;
+  let autoBackupCheckTimer = null;
+
+  function seoulYearMonth(date = new Date()) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit' }).formatToParts(date);
+      const y = parts.find((p) => p.type === 'year')?.value;
+      const m = parts.find((p) => p.type === 'month')?.value;
+      if (y && m) return `${y}-${m}`;
+    } catch {}
+    const k = new Date(date.getTime() + 9 * 3600 * 1000);
+    return `${k.getUTCFullYear()}-${String(k.getUTCMonth() + 1).padStart(2, '0')}`;
+  }
+  function isAutoBackupEnabled() {
+    try { return localStorage.getItem(AUTO_BACKUP_ON_KEY) !== '0'; } catch { return true; }
+  }
+  function setAutoBackupEnabled(on) {
+    try { localStorage.setItem(AUTO_BACKUP_ON_KEY, on ? '1' : '0'); } catch {}
+  }
+  function getLastAutoBackupMonth() {
+    try { return localStorage.getItem(AUTO_BACKUP_MONTH_KEY) || ''; } catch { return ''; }
+  }
+  function setLastAutoBackupMonth(ym) {
+    try { localStorage.setItem(AUTO_BACKUP_MONTH_KEY, ym); } catch {}
+  }
+  function getLastAutoBackupInfo() {
+    try { return JSON.parse(localStorage.getItem(AUTO_BACKUP_INFO_KEY) || 'null'); } catch { return null; }
+  }
+  function saveLastAutoBackupInfo(obj) {
+    try { localStorage.setItem(AUTO_BACKUP_INFO_KEY, JSON.stringify(obj)); } catch {}
+  }
+  function formatBackupStamp(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    try {
+      return new Intl.DateTimeFormat('ko-KR', {
+        timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      }).format(d);
+    } catch { return d.toLocaleString('ko-KR'); }
+  }
+  function nativeBackupBridge() {
+    const nb = window.WalkLogNative;
+    if (!nb || typeof nb.saveBackupOverwrite !== 'function') return null;
+    return nb;
+  }
+  // 실제 기록(샘플 제외)이 1건 이상 있는지 — 빈 데이터/샘플만 있는 상태의 덮어쓰기 방지
+  function hasRealWalkData() {
+    const sessions = Array.isArray(store.sessions) ? store.sessions : [];
+    if (sessions.some((s) => s && s.source !== 'demo' && !String(s.id || '').startsWith('demo-'))) return true;
+    const days = store.days && typeof store.days === 'object' ? Object.values(store.days) : [];
+    return days.some((d) => d && d.source !== 'demo' && (
+      Number(d.steps || 0) > 0 || Number(d.distanceKm || 0) > 0 || Number(d.durationMin || 0) > 0 || String(d.memo || '').trim() !== ''
+    ));
+  }
+  function updateAutoBackupSettingsUI() {
+    const chk = document.getElementById('chkAutoBackupMonthly');
+    if (chk) chk.checked = isAutoBackupEnabled();
+    const infoEl = document.getElementById('autoBackupLastInfo');
+    if (!infoEl) return;
+    const info = getLastAutoBackupInfo();
+    const lines = [];
+    if (info && info.at) {
+      const label = info.trigger === 'manual' ? '최근 수동 백업' : '최근 자동 백업';
+      lines.push(`${label}: ${formatBackupStamp(info.at)} · ${info.path || AUTO_BACKUP_PATH}`);
+    } else {
+      lines.push('최근 자동 백업 기록이 아직 없어요.');
+    }
+    if (!nativeBackupBridge()) {
+      lines.push('이 환경에서는 [지금 JSON 덮어쓰기 백업]을 누르면 일반 다운로드로 저장돼요. (Android APK에서 Download/WalkLog 덮어쓰기 지원)');
+    } else if (!isAutoBackupEnabled()) {
+      lines.push('매월 1일 자동 백업이 꺼져 있어요.');
+    }
+    infoEl.textContent = lines.join(' ');
+  }
+  // 네이티브 Download/WalkLog/ 고정 파일명 덮어쓰기 저장 (브리지 1회 호출)
+  function writeNativeBackup(trigger) {
+    const nb = nativeBackupBridge();
+    if (!nb || autoBackupRunning || !hasRealWalkData()) return false;
+    autoBackupRunning = true;
+    try {
+      const jsonText = buildBackupPayload();
+      JSON.parse(jsonText); // 유효한 JSON 인지 확인
+      const ok = nb.saveBackupOverwrite(AUTO_BACKUP_FOLDER, AUTO_BACKUP_FILE, jsonText) === true;
+      if (ok) {
+        saveLastAutoBackupInfo({ at: new Date().toISOString(), path: AUTO_BACKUP_PATH, trigger, month: seoulYearMonth() });
+        updateAutoBackupSettingsUI();
+      }
+      return ok;
+    } catch {
+      return false;
+    } finally {
+      autoBackupRunning = false;
+    }
+  }
+  function maybeRunMonthlyAutoBackup() {
+    if (!nativeBackupBridge()) return false;
+    if (!isAutoBackupEnabled()) return false;
+    if (autoBackupRunning) return false;
+    if (!hasRealWalkData()) return false;
+    const ym = seoulYearMonth();
+    if (getLastAutoBackupMonth() === ym) return false;
+    const ok = writeNativeBackup('monthly');
+    if (ok) {
+      setLastAutoBackupMonth(ym);
+      showToast(`매월 1일 자동 백업 완료 · ${AUTO_BACKUP_PATH}`);
+    }
+    return ok;
+  }
+  function scheduleAutoBackupCheck(delay = 700) {
+    if (autoBackupCheckTimer) clearTimeout(autoBackupCheckTimer);
+    autoBackupCheckTimer = setTimeout(() => {
+      autoBackupCheckTimer = null;
+      maybeRunMonthlyAutoBackup();
+    }, delay);
+  }
+  function triggerLatestBackupDownload(jsonText) {
+    const blob = new Blob([jsonText], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = AUTO_BACKUP_FILE;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`브라우저 다운로드로 ${AUTO_BACKUP_FILE} 저장을 요청했습니다.`);
+  }
+  function runManualBackupOverwrite() {
+    if (!hasRealWalkData()) {
+      showToast('백업할 산책 기록이 없어요. 기록이 생긴 뒤에 백업해 주세요.');
+      return false;
+    }
+    if (!nativeBackupBridge()) {
+      triggerLatestBackupDownload(buildBackupPayload());
+      return true;
+    }
+    if (autoBackupRunning) {
+      showToast('백업이 이미 진행 중이에요.');
+      return false;
+    }
+    const ok = writeNativeBackup('manual');
+    if (ok) showToast(`지금 JSON 덮어쓰기 백업 완료 · ${AUTO_BACKUP_PATH}`);
+    else showToast('백업 파일을 저장하지 못했어요. 저장 공간을 확인해 주세요.');
+    return ok;
+  }
+
   function toDateKey(d) {
     const dt = d instanceof Date ? d : new Date(d);
     const y = dt.getFullYear();
@@ -4085,6 +4249,7 @@
       document.getElementById('setX').value = settings.xSteps;
       renderHealthConnectSettingsStatus();
       renderAutoWalkSettingsStatus();
+      updateAutoBackupSettingsUI();
       showEl('settingsModal');
       layerOpen('settings', () => hideEl('settingsModal'));
     });
@@ -4375,10 +4540,6 @@
       renderAll();
       showToast('달력 기준 걸음수가 저장되었습니다.');
     });
-    function buildBackupPayload() {
-      return JSON.stringify({ settings, store }, null, 2);
-    }
-
     function legacyCopy(text) {
       try {
         const ta = document.getElementById('backupJsonText');
@@ -4480,6 +4641,29 @@
         showToast(copied ? '백업 데이터를 클립보드에 복사했습니다!' : '아래 [클립보드 전체 복사] 버튼을 눌러주세요.');
       });
     });
+
+    const chkAutoBackupMonthly = document.getElementById('chkAutoBackupMonthly');
+    if (chkAutoBackupMonthly) {
+      chkAutoBackupMonthly.addEventListener('change', () => {
+        setAutoBackupEnabled(chkAutoBackupMonthly.checked);
+        if (chkAutoBackupMonthly.checked) {
+          const ran = maybeRunMonthlyAutoBackup();
+          if (!ran) {
+            if (!nativeBackupBridge()) showToast('매월 1일 자동 백업을 켰어요 · Android APK에서 Download/WalkLog 덮어쓰기로 저장돼요');
+            else if (!hasRealWalkData()) showToast('매월 1일 자동 백업을 켰어요 · 산책 기록이 생기면 이번 달 첫 실행 때 백업해요');
+            else if (getLastAutoBackupMonth() === seoulYearMonth()) showToast('매월 1일 자동 백업을 켰어요 · 이번 달 자동 백업은 이미 끝났어요');
+            else showToast('매월 1일 자동 백업을 켰어요');
+          }
+        } else {
+          showToast('매월 1일 자동 백업을 껐어요');
+        }
+        updateAutoBackupSettingsUI();
+      });
+    }
+    const btnBackupOverwriteNow = document.getElementById('btnBackupOverwriteNow');
+    if (btnBackupOverwriteNow) {
+      btnBackupOverwriteNow.addEventListener('click', () => { runManualBackupOverwrite(); });
+    }
 
     const btnCopyBackup = document.getElementById('btnCopyBackup');
     if (btnCopyBackup) {
@@ -5068,6 +5252,7 @@
       fbLastRefreshAt = Date.now();
       try { localStorage.setItem(FB_SYNCED_UID_KEY, fbUser.uid); } catch {}
       if (forceRender) renderAll();
+      scheduleAutoBackupCheck(600); // 클라우드 데이터 로드 완료 후 이번 달 자동 백업 점검
 
       // Upload only if there are local-only records, pending edits, pending deletes, or preserved local GPS routes
       if (shouldMergeLocal || fbPendingDeleted.size > 0 || localRoutePreserved) {
@@ -5269,6 +5454,12 @@
     checkNativeStatus();
     importPendingAutoWalks();
     initFirebase();
+    updateAutoBackupSettingsUI();
+    scheduleAutoBackupCheck(700); // 앱 실행 시 이번 달 자동 백업 점검
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') scheduleAutoBackupCheck(800); // 포그라운드 복귀
+    });
+    window.addEventListener('pageshow', (e) => { if (e.persisted) scheduleAutoBackupCheck(800); });
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
